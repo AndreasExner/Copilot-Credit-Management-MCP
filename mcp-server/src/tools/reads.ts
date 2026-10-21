@@ -7,9 +7,15 @@ import {
 } from "../graph/client.js";
 import { safeError } from "../errors.js";
 import { PolicyUserBalanceReader } from "./policy-user-balances.js";
+import { policyQuerySchema, serviceBalanceQuerySchema } from "../graph/contracts.js";
+import { registerCostManagementReads } from "./cost-management-reads.js";
+import { registerCostManagementWrites, type WriteOptions } from "./writes.js";
 
-export function createReadServer(actor: Actor, graph: GraphClient, policyBalances: PolicyUserBalanceReader): McpServer {
-  const server = new McpServer({ name: "copilot-credit-management", version: "0.5.1" });
+export function createReadServer(actor: Actor, graph: GraphClient, policyBalances: PolicyUserBalanceReader,
+  writes?: WriteOptions): McpServer {
+  const server = new McpServer({ name: "copilot-credit-management", version: "0.6.0" });
+  registerCostManagementReads(server, actor, graph);
+  if (writes) registerCostManagementWrites(server, actor, graph, writes);
   const readAnnotations = {
     readOnlyHint: true,
     destructiveHint: false,
@@ -23,7 +29,7 @@ export function createReadServer(actor: Actor, graph: GraphClient, policyBalance
     annotations: readAnnotations,
   }, async () => {
     try {
-      const result = await graph.get(actor, `${graphBaseUrl}/getTenantCreditBalance()`, "CopilotCostManagement.Read.All");
+      const result = await graph.get(actor, `${graphBaseUrl}/getTenantCreditBalance`, "CopilotCostManagement.Read.All");
       return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: { ...result } };
     } catch (error) {
       const failure = safeError(error).toJSON();
@@ -32,14 +38,15 @@ export function createReadServer(actor: Actor, graph: GraphClient, policyBalance
   });
 
   server.registerTool("list_spending_policies", {
-    description: "Read one page of spending policies. Follow the returned @odata.nextLink unchanged with nextLink. Does not use $top and does not claim a page is the complete list.",
+    description: "Read one page of spending policies with documented select/top/count/orderby/filter options. Follow @odata.nextLink unchanged; do not combine it with initial query options or assume one page is complete.",
     inputSchema: {
+      ...policyQuerySchema.shape,
       nextLink: z.string().max(16000).optional().describe("The unchanged @odata.nextLink returned by the preceding page, omitted for the first page."),
     },
     annotations: readAnnotations,
-  }, async ({ nextLink }) => {
+  }, async ({ nextLink, ...query }) => {
     try {
-      const result = await graph.get(actor, policyPageUrl(nextLink), "CopilotCostManagement-Policy.Read.All");
+      const result = await graph.get(actor, policyPageUrl(nextLink, query), "CopilotCostManagement-Policy.Read.All");
       return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: { ...result } };
     } catch (error) {
       const failure = safeError(error).toJSON();
@@ -50,13 +57,14 @@ export function createReadServer(actor: Actor, graph: GraphClient, policyBalance
   server.registerTool("list_user_service_balances", {
     description: "Read one page of a user's per-service Copilot balance/consumption data as the signed-in caller. Omit userId for the caller's own balances, or supply an authorized user's Entra object GUID. Requires delegated CopilotCostManagement-UserData.Read.All admin consent. Preserve returned units and fields; do not invent missing quantities.",
     inputSchema: {
+      ...serviceBalanceQuerySchema.shape,
       userId: z.string().uuid().optional().describe("Entra user object GUID. Omit for the signed-in user's own data; never supply a name or email address."),
       nextLink: z.string().max(16000).optional().describe("The unchanged @odata.nextLink from the preceding service-balance page for the same user, omitted for the first page."),
     },
     annotations: readAnnotations,
-  }, async ({ userId, nextLink }) => {
+  }, async ({ userId, nextLink, ...query }) => {
     try {
-      const result = await graph.get(actor, userServiceBalancePageUrl(userId ?? actor.objectId, nextLink),
+      const result = await graph.get(actor, userServiceBalancePageUrl(userId ?? actor.objectId, nextLink, query),
         "CopilotCostManagement-UserData.Read.All");
       return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: { ...result } };
     } catch (error) {
@@ -69,12 +77,13 @@ export function createReadServer(actor: Actor, graph: GraphClient, policyBalance
     description: "Read one page of groups assigned to a selected-groups spending policy. Use the policy ID returned by list_spending_policies, not its display name. Requires delegated CopilotCostManagement-Assignment.Read.All. This returns groups, not user membership; unsupported policy types or unavailable endpoints remain errors.",
     inputSchema: {
       policyId: z.string().min(1).max(256).describe("Exact spending-policy identifier returned by list_spending_policies; not assumed to be a GUID."),
+      references: z.boolean().optional().describe("True reads assigned-group reference links using GET /$ref."),
       nextLink: z.string().max(16000).optional().describe("The unchanged @odata.nextLink for this same policy's assigned groups, omitted for the first page."),
     },
     annotations: readAnnotations,
-  }, async ({ policyId, nextLink }) => {
+  }, async ({ policyId, nextLink, references = false }) => {
     try {
-      const result = await graph.get(actor, policyAssignedGroupsPageUrl(policyId, nextLink),
+      const result = await graph.get(actor, policyAssignedGroupsPageUrl(policyId, nextLink, references),
         "CopilotCostManagement-Assignment.Read.All");
       return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: { ...result } };
     } catch (error) {

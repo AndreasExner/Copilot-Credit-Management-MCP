@@ -7,6 +7,8 @@ param identityName string
 param backendImage string
 param apiClientId string
 param connectorClientId string
+@description('Explicitly expose confirmed write tools; delegated Graph write consent is still required.')
+param enableCostManagementWrites bool = false
 param location string = resourceGroup().location
 @allowed(['certificate', 'managed-identity'])
 param oboAuthMode string = 'managed-identity'
@@ -39,6 +41,7 @@ module app './modules/mcp-app.bicep' = {
     backendImage: backendImage
     apiClientId: apiClientId
     connectorClientId: connectorClientId
+    enableCostManagementWrites: enableCostManagementWrites
     oboAuthMode: oboAuthMode
     signingKeyId: signingKeyId
     certificateThumbprint: certificateThumbprint

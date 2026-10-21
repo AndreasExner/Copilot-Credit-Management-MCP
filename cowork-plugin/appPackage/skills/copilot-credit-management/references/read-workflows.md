@@ -46,7 +46,8 @@ Summarize each policy using fields that actually exist, such as its returned
 identifier, display name, status, period, limits or assignments. A field's
 absence does not prove an unlimited budget, an unassigned policy or zero usage.
 Assigned groups are available through the separate read below, not inferred
-from omitted policy fields. No write tools are available.
+from omitted policy fields. Writes are optional and separately protected; see
+[write workflows](write-workflows.md) before any requested mutation.
 
 ## User service balances
 
@@ -68,10 +69,51 @@ Follow any `@odata.nextLink` in the returned `data` unchanged using `nextLink` w
 `userId` (or keep it omitted for the caller). Never switch users between pages.
 Mark partial results incomplete if paging fails.
 
-The endpoint example names the delegated `CopilotCostManagement-UserData.Read.All`
+The public API requires the delegated `CopilotCostManagement-UserData.Read.All`
 scope. The previously approved two tenant/policy read scopes do not imply this
 additional consent. Consent errors, roles and endpoint availability must remain
 explicit errors. UserData alone does not authorize the roster reads below.
+
+## Public API contracts and diagnostics
+
+Use the discovered input schema for each tool rather than forwarding arbitrary
+Graph URLs or JSON. Initial query options and a continuation URL are separate
+requests: follow the full returned nextLink unchanged, including any `$top`.
+Never add options, change the selected resource or construct a skip token.
+
+Policy lists support select, top, count, ordering on displayName/createdDateTime
+and restricted eq/ne filters on displayName, createdDateTime and qualified
+policy status, combined with and/or. They do not support expand, skip or search.
+User service lists have a different filter contract: case-sensitive serviceId
+eq/in and isConsumptionAllowed eq, combined with and only; ordering is serviceId.
+Use only options exposed by the discovered schema. Selecting fields may omit
+data necessary for a conclusion; do not treat omitted limits as unlimited.
+Group/recipient lists offer an optional reference-only representation, not
+arbitrary OData filtering.
+
+For a particular policy, read its details and preserve the returned parent-policy
+ETag exactly (the wrapper's `etag`). Service settings may additionally include
+parentEtag/parentStatus.
+Service identifiers are case-sensitive categories, not Entra GUIDs; use actual
+returned/supplied values, not an invented exhaustive service list.
+
+Read a user balance by supplied/discovered user GUID, or the caller where the
+tool permits omission. There is no tenant-wide list of userBalances. A parent
+balance can expand serviceBalances where supported. Preserve access decisions,
+accessDecisionReason, selected spendingPolicyId, freshness information and
+unevaluatedServices. Partial evaluation is not a complete result; all sources
+unavailable can produce 503 rather than a zero balance.
+
+For policy limits distinguish limited quantities (including explicit zero) from
+the concrete unlimited quantity type; preserve unit copilotCredit. Periods are
+UTC calendar months resetting at 00:00 UTC on the first day. Billing method flags
+can be combined. Do not infer a currency value, invoice or credit purchase.
+
+Retain source request ID, observation time, error code and useful innerError
+diagnostics without exposing credentials. Surface 400/403/404/409/412/429/503
+explicitly; missing access is not an empty successful collection. On 412 do not
+silently refresh/replay a mutation or use wildcard If-Match. Observe Retry-After
+and existing sequential request budgets.
 
 ## Basic user profiles
 

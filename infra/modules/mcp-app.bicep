@@ -11,6 +11,7 @@ param publicUrl string
 param backendImage string
 param apiClientId string
 param connectorClientId string
+param enableCostManagementWrites bool = false
 @allowed(['certificate', 'managed-identity'])
 param oboAuthMode string = 'certificate'
 param signingKeyId string = ''
@@ -57,6 +58,7 @@ module app 'br/public:avm/res/app/container-app:0.23.0' = {
           { name: 'MCP_PUBLIC_URL', value: publicUrl }
           { name: 'AZURE_CLIENT_ID', value: identityClientId }
           { name: 'OBO_AUTH_MODE', value: oboAuthMode }
+          { name: 'ENABLE_COST_MANAGEMENT_WRITES', value: enableCostManagementWrites ? 'true' : 'false' }
         ], credentialEnvironment)
         probes: [
           {

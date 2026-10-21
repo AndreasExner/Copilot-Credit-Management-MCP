@@ -31,6 +31,30 @@ skill and one OAuth-protected remote MCP connector.
 
 ## Verified delivery state
 
+**Local source 0.6.0:** public API parity adds seven read operations and eleven
+optional, explicitly confirmed mutations to the existing seven tools. Writes
+remain disabled by default. The existing evaluation backend was updated on
+2026-10-21 with 14 read-only SDK registrations, healthy 100% traffic and verified
+health/auth metadata. The configured 0.6.0 ZIP is locally validated with stable
+app/OAuth IDs. Full live controls are unchanged except image. On 2026-10-21
+the user reported that the plugin test worked, establishing user-reported
+acceptance of the deployed read-only plugin. The output and individual endpoint
+coverage were not independently inspected; writes were disabled during that test.
+This is not a published public release. The 0.5.1 acceptance below remains historical.
+
+**Subsequent write enablement (2026-10-21):** separately approved write opt-in
+is deployed to the same evaluation backend. SDK registration confirms 26 tools,
+including preparation and all eleven mutations, with zero Graph calls. Only
+the feature flag changed; image, identity and other live controls are unchanged.
+Health/auth and scoped Azure validation pass. Admin consent for both delegated
+write scopes was prepared but not automatically granted. After the enablement
+and consent instructions, the user reported a successful test on 2026-10-21,
+recording user-reported write-workflow acceptance. Individual grants, mutation
+results and coverage of all eleven operations were not independently inspected.
+The existing configured 0.6.0 ZIP already contains
+the complete write workflow and needs no reimport for this server-side flag
+change. Start a new task/reconnect to refresh discovery after consent.
+
 [Download 0.5.1 template ZIP and SHA-256 checksum](https://github.com/AndreasExner/Copilot-Credit-Management-MCP/releases/tag/v0.5.1).
 Historical 0.1.0-0.4.0 templates remain in the
 [previous release](https://github.com/AndreasExner/Copilot-Credit-Management-MCP/releases/tag/v0.4.0).
@@ -51,7 +75,8 @@ Neither check establishes tenant publication or runtime acceptance.
 | 0.3.0 | Adds assigned groups and group users | Historical five-tool backend |
 | 0.4.0 | Adds targeted basic user profiles | Local profile source; was not deployed as a separate backend |
 | 0.5.0 | Adds resumable server-side policy user tables | Deployed; user reports successful testing and approval 2026-10-12 |
-| 0.5.1 | Whole-credit display and bounded short-wait continuation; same seven tools | Deployed/schema-validated; 183 backend and 26 package tests pass; Cowork output acceptance pending |
+| 0.5.1 | Whole-credit display and bounded short-wait continuation; same seven tools | Deployed/schema-validated; user reports positive Cowork acceptance 2026-10-13 |
+| 0.6.0 | All eleven public API reads plus existing helpers; eleven optional mutations and preparation | Deployed; user reports successful read and subsequent write-workflow tests 2026-10-21 |
 
 The historical 0.5.0 rollout updated the evaluation backend from 0.3.0. Revision
 health, unchanged resource controls and seven registered tools were verified.
@@ -72,8 +97,10 @@ server-side continuation backoff. Synthetic registration made no Graph calls.
 Both local packages pass schema/archive validation. All 183 backend tests,
 26 package tests, typecheck/build and offline setup tests pass. Timeout/429/503
 after user 35 recover all 53 distinct users in offline profile/balance cases.
-Actual 0.5.1 Cowork whole-credit rendering and primary-table acceptance remains
-pending; package/instruction checks cannot prove those UI results.
+The user reported positive Cowork acceptance of 0.5.1 on 2026-10-13, closing
+the user-acceptance gate. The actual table and individual UI/Graph results
+were not independently inspected; package/instruction checks alone cannot
+prove those UI results. Experimental and Preview API warnings remain.
 
 Local packaging derives the publisher's `/about`, `/privacy` and `/terms`
 notice URLs and allowed domain from your approved MCP origin. Verify those
@@ -94,6 +121,11 @@ has been verified. The app ID and OAuth
 registration stay unchanged; use the actual ZIP manifest version, not a guess
 based on the display pattern.
 
+On 2026-10-21, after the 0.6.0 rollout, the user reported a displayed plugin
+version of 7.0.0. The configured ZIP manifest and deployed backend declare
+0.6.0. This UI report is user-provided, not independently inspected; the cause
+remains unknown and the display alone does not prove Graph acceptance.
+
 ## Build and validation
 
 Requires Windows, PowerShell 7 and Python. The official schema includes Unicode
@@ -109,8 +141,9 @@ pwsh -NoProfile -File .\scripts\New-CoworkPlugin.ps1 -Template
 ```
 
 Run from the workspace root. The pipeline reuses the checked-in project icons,
-packages only the five allowlisted files and publishes
-`build/copilot-credit-management-0.5.1-template.zip` after template validation.
+packages only the six allowlisted files (including the read and write workflow
+references) and produces `build/copilot-credit-management-0.6.0-template.zip`
+after template validation. Older templates retain their five-file allowlist.
 The downloaded official schema is cached outside the archive under `.azure`.
 The tests use synthetic configuration in temporary directories, never real
 tenant state or cloud calls, and do not overwrite your configured ZIPs.
@@ -193,18 +226,14 @@ No CLI provisioning or authentication is needed for this packaging pipeline.
 6. Reload Cowork and verify that the plugin, integrated skill and connector
    remain available in a new task. Do not infer persistence from OneDrive files.
 
-This release contains `get_tenant_credit_balance`, `list_spending_policies`,
-`list_user_service_balances`, `list_policy_assigned_groups`, `list_group_users`
-`get_user_basic_profile` and `list_policy_user_balances`. Discover seven tools
-after the matching backend rollout (current 0.5.1); stale five-tool discovery indicates
-an older backend or cached connection, not proof of missing Graph consent.
-The user-service operation is evidenced by the newer
-[user-supplied public example](https://gist.github.com/joerodgers/3774e34e1075128a63a5a372e47e324f);
-the user reports the updated plugin working. The new assigned-groups and
-membership workflow still needs its own authorized read test.
-The remaining seven cost-management reads and 11 mutations need current availability,
-permissions/roles and request contracts. A successful read does not prove
-availability of unrelated endpoints.
+The original seven tools remain available, including profiles and bounded
+policy user aggregation. Local source 0.6.0 also covers the eleven reads and
+eleven optional mutations in the
+[public API overview](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/api/admin-settings/cost-management/overview).
+The [coverage and authorization summary](../README.md#public-api-coverage-and-optional-writes)
+and packaged Skill describe the matching operations. Tool discovery depends on
+the deployed backend and write configuration, not the imported manifest alone.
+A successful existing read does not prove live availability of new endpoints.
 An error must remain an error; missing quantities and partial policy pages must
 not be presented as zero or a complete inventory.
 
@@ -287,12 +316,24 @@ an actual Cowork check, not established by package or offline backend tests.
 
 ### Write tools
 
-This plugin remains read-only. MCP can support write tools, but no mutation
-tools or authorization/confirmation pipeline have been enabled here.
-See the [eleven-operation feasibility assessment](../README.md#write-operation-feasibility):
-candidate write-scope names do not establish operation schemas, roles or
-tenant availability. Enabling writes requires a separate approved plan and
-verified contracts, not merely a broader consent URL or prompt confirmation.
+Writes are disabled by default. The matching 0.6.0 backend can separately expose
+typed mutation tools only with enforced server authorization. Appropriate
+delegated write consent and explicit confirmation of a caller-bound, expiring
+single-use proposal are additional requirements, not substitutes for that gate.
+Follow the [packaged write workflow](appPackage/skills/copilot-credit-management/references/write-workflows.md).
+Each existing-policy/child/reference mutation uses the parent-policy ETag;
+conflicts require fresh reads and confirmation. Never retry an ambiguous write
+blindly. Read back the affected resource and distinguish accepted from verified.
+Policy creation requires Billing Administrator or Global Administrator.
+No live writes or deployments are performed by packaging or validation.
+
+The operator opt-in is `ENABLE_COST_MANAGEMENT_WRITES=true`. Without it,
+discover 14 read tools; with it, 26 tools including preparation and eleven
+mutations. The existing `Mcp.Read` transport scope is unchanged, not a new
+write-specific actor allowlist. Review allowed clients, delegated Graph write
+authorization and the expanded authority before opting in. Proposal tokens
+expire after five minutes and are not proof of human approval without the
+explicit client confirmation interaction.
 
 The source [manifest](appPackage/manifest.json) stores only configuration
 markers. The real auth reference is rendered into the local configured ZIP;
@@ -332,4 +373,4 @@ service balance/consumption reads, including delegated permission setup.
 It is supplementary example code, not an official API contract, a production
 support statement or a guarantee that every endpoint is available in your
 tenant. Its optional group enumeration and write-permission examples are not
-required by this read-only plugin and must not be granted merely to follow it.
+required for read-only use and must not be granted merely to follow that example.

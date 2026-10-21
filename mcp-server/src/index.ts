@@ -5,16 +5,18 @@ import { GraphClient } from "./graph/client.js";
 import { createReadServer } from "./tools/reads.js";
 import { PolicyUserBalanceReader } from "./tools/policy-user-balances.js";
 import { createApp } from "./server.js";
+import { WriteConfirmations } from "./tools/writes.js";
 
 const config = loadConfig();
 const graph = new GraphClient(config, createGraphTokenProvider(config));
 const policyBalances = new PolicyUserBalanceReader(graph);
+const writes = { enabled: config.enableCostManagementWrites === true, confirmations: new WriteConfirmations() };
 const log = (record: Record<string, string | number>) => {
   console.log(JSON.stringify({ time: new Date().toISOString(), ...record }));
 };
 const app = createApp(config, {
   authenticate: createAuthenticator(config),
-  createServer: (actor) => createReadServer(actor, graph, policyBalances),
+  createServer: (actor) => createReadServer(actor, graph, policyBalances, writes),
   log,
 });
 const httpServer = app.listen(config.port, "0.0.0.0", () => {

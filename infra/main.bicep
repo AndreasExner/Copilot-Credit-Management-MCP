@@ -8,6 +8,8 @@ param operatorObjectId string
 param backendImage string = ''
 param apiClientId string = ''
 param connectorClientId string = ''
+@description('Explicitly expose confirmed write tools; delegated Graph write consent is still required.')
+param enableCostManagementWrites bool = false
 @allowed(['certificate', 'managed-identity'])
 param oboAuthMode string = 'certificate'
 param signingKeyId string = ''
@@ -37,6 +39,7 @@ module resources './modules/resources.bicep' = {
     backendImage: backendImage
     apiClientId: apiClientId
     connectorClientId: connectorClientId
+    enableCostManagementWrites: enableCostManagementWrites
     oboAuthMode: oboAuthMode
     signingKeyId: signingKeyId
     certificateThumbprint: certificateThumbprint

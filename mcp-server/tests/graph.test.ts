@@ -12,12 +12,12 @@ describe("Graph adapter", () => {
     const token = vi.fn(async () => "opaque-graph-token");
     const fetcher = vi.fn<typeof fetch>(async () => Response.json(data, { headers: { "request-id": "graph-id" } }));
     const result = await new GraphClient(config, token, fetcher)
-      .get(actor, `${graphBaseUrl}/getTenantCreditBalance()`, "CopilotCostManagement.Read.All");
+      .get(actor, `${graphBaseUrl}/getTenantCreditBalance`, "CopilotCostManagement.Read.All");
     expect(result.data).toEqual(data);
     expect(result.requestId).toBe("graph-id");
     expect(token).toHaveBeenCalledWith(actor, ["https://graph.microsoft.com/CopilotCostManagement.Read.All"],
       expect.any(AbortSignal));
-    expect(fetcher).toHaveBeenCalledWith(`${graphBaseUrl}/getTenantCreditBalance()`, expect.objectContaining({
+    expect(fetcher).toHaveBeenCalledWith(`${graphBaseUrl}/getTenantCreditBalance`, expect.objectContaining({
       method: "GET", redirect: "error",
     }));
   });
@@ -85,13 +85,14 @@ describe("policy paging", () => {
     const link = `${graphBaseUrl}/spendingPolicies?$skiptoken=A%2fb%2B%3D`;
     expect(policyPageUrl(link)).toBe(link);
     expect(policyPageUrl()).toBe(`${graphBaseUrl}/spendingPolicies`);
+    expect(policyPageUrl(`${graphBaseUrl}/spendingPolicies?$top=5&$skiptoken=A%2fb`))
+      .toBe(`${graphBaseUrl}/spendingPolicies?$top=5&$skiptoken=A%2fb`);
   });
   it.each([
     "https://attacker.test/steal",
     "http://graph.microsoft.com/beta/copilot/costManagement/spendingPolicies",
     "https://user:pass@graph.microsoft.com/beta/copilot/costManagement/spendingPolicies",
     "https://graph.microsoft.com/v1.0/users",
-    `${graphBaseUrl}/spendingPolicies?$top=5`,
     `${graphBaseUrl}/spendingPolicies#fragment`,
   ])("rejects unsafe or unsupported continuation URL %s", (link) => {
     expect(() => policyPageUrl(link)).toThrow();

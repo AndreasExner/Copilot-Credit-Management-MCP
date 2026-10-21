@@ -1,7 +1,7 @@
 {
   "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.29/MicrosoftTeams.schema.json",
   "manifestVersion": "1.29",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "id": "${PLUGIN_APP_ID}",
   "developer": {
     "name": "Copilot Credit Management",
@@ -14,8 +14,8 @@
     "full": "Copilot Credit Management for Cowork"
   },
   "description": {
-    "short": "Read policy user tables, balances and names with resumable server-side paging.",
-    "full": "Experimental read-only plugin with an integrated credit-management skill and an OAuth-protected Azure MCP connector. Seven tools include resumable server-side policy user tables, tenant balances, policies, assigned groups, group users, service balances and targeted basic profiles through delegated Microsoft Graph. The aggregate workflow deduplicates users, resolves missing names with User.ReadBasic.All and preserves balance pages and explicit partial/error states. It uses bounded calls and caller-bound continuations held in memory for up to 15 minutes on one replica; restarts require a new workflow. No connector access from scripts or parallel per-user fan-out is needed. The cost API is Preview/beta; membership may lag and does not prove enforcement. No write operations. Requires a matching backend and authorized consent; installation alone does not prove Graph access."
+    "short": "Read Copilot credits and policies; optionally manage confirmed changes.",
+    "full": "Experimental Copilot cost-management skill and OAuth-protected MCP connector using delegated Microsoft Graph. Supports the 22 documented API operations: tenant and user balances, policies, service settings, group assignments, alerts and recipient references. Reads also include basic profiles and bounded resumable policy user tables. Writes are disabled by default and require separate server enablement, appropriate delegated write consent and explicit confirmation of a caller-bound, expiring single-use change proposal. Parent-policy ETags protect concurrent changes. No purchases, invoices, currency pricing or directory membership changes. The API remains beta and is not supported for production. Requires a matching backend and authorized consent; importing the plugin alone does not prove live Graph access or enable writes."
   },
   "icons": {
     "color": "color.png",
@@ -34,7 +34,7 @@
     {
       "id": "copilot-credit-management",
       "displayName": "Copilot Credit Management",
-      "description": "Read balances, policies and resumable policy user tables as the caller. Missing profile names use User.ReadBasic.All; roster and balance scopes stay separate. Follow opaque aggregate continuations sequentially and report partial/paused results. Experimental and read-only.",
+      "description": "Read credits, policies, settings and diagnostics as the caller. Optional writes require server enablement, delegated consent and explicit confirmation of a prepared change. Follow aggregate continuations sequentially; preserve partial/error states. Experimental beta, not for production.",
       "toolSource": {
         "remoteMcpServer": {
           "mcpServerUrl": "${MCP_PUBLIC_URL}",

@@ -87,9 +87,11 @@ describe("authenticated stateless MCP HTTP vertical slice", () => {
     });
     try {
       await client.connect(transport);
-      expect(client.getServerVersion()).toMatchObject({ version: "0.5.1" });
+      expect(client.getServerVersion()).toMatchObject({ version: "0.6.0" });
       const tools = await client.listTools();
       expect(tools.tools.map((tool) => tool.name)).toEqual([
+        "get_spending_policy", "list_policy_service_settings", "get_policy_service_setting",
+        "get_policy_alert_settings", "list_policy_alert_recipients", "get_user_balance", "get_user_service_balance",
         "get_tenant_credit_balance", "list_spending_policies", "list_user_service_balances",
         "list_policy_assigned_groups", "list_group_users",
         "get_user_basic_profile",

@@ -15,6 +15,7 @@ const environmentSchema = z.object({
   GRAPH_TIMEOUT_MS: z.coerce.number().int().min(100).max(25000).default(18000),
   GRAPH_MIN_INTERVAL_MS: z.coerce.number().int().min(0).max(10000).default(1000),
   GRAPH_MAX_QUEUE: z.coerce.number().int().min(1).max(100).default(10),
+  ENABLE_COST_MANAGEMENT_WRITES: z.enum(["true", "false"]).default("false"),
 }).and(z.discriminatedUnion("OBO_AUTH_MODE", [
   z.object({
     OBO_AUTH_MODE: z.literal("certificate"),
@@ -44,6 +45,7 @@ interface CommonConfig {
   graphTimeoutMs: number;
   graphMinIntervalMs: number;
   graphMaxQueue: number;
+  enableCostManagementWrites?: boolean;
 }
 
 export type Config = CommonConfig & (
@@ -94,5 +96,6 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
     graphTimeoutMs: values.GRAPH_TIMEOUT_MS,
     graphMinIntervalMs: values.GRAPH_MIN_INTERVAL_MS,
     graphMaxQueue: values.GRAPH_MAX_QUEUE,
+    enableCostManagementWrites: values.ENABLE_COST_MANAGEMENT_WRITES === "true",
   };
 }

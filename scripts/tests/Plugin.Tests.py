@@ -242,6 +242,63 @@ class PluginTests(unittest.TestCase):
         files[name] = files[name].replace(b"list_policy_user_balances", b"unsupported_aggregate_tool")
         self.mutated(files)
 
+    def test_missing_api_parity_tools_rejected(self) -> None:
+        for tool in (
+            "get_spending_policy", "list_policy_service_settings", "get_policy_service_setting",
+            "get_policy_alert_settings", "list_policy_alert_recipients", "get_user_balance",
+            "get_user_service_balance", "prepare_cost_management_write", "create_spending_policy",
+            "update_spending_policy", "delete_spending_policy", "add_policy_assigned_group",
+            "remove_policy_assigned_group", "create_policy_service_setting", "update_policy_service_setting",
+            "update_policy_alert_settings", "delete_policy_alert_settings", "add_policy_alert_recipient",
+            "remove_policy_alert_recipient",
+        ):
+            with self.subTest(tool=tool):
+                files = self.files()
+                name = "skills/copilot-credit-management/SKILL.md"
+                files[name] = files[name].replace(tool.encode(), b"unsupported_parity_tool")
+                self.mutated(files)
+
+    def test_missing_write_reference_rejected(self) -> None:
+        files = self.files()
+        del files["skills/copilot-credit-management/references/write-workflows.md"]
+        self.mutated(files)
+
+    def test_historical_five_file_archive_still_passes(self) -> None:
+        files = self.files()
+        manifest = json.loads(files["manifest.json"])
+        manifest["version"] = "0.5.1"
+        files["manifest.json"] = json.dumps(manifest).encode()
+        del files["skills/copilot-credit-management/references/write-workflows.md"]
+        files["skills/copilot-credit-management/SKILL.md"] = (
+            "---\nname: copilot-credit-management\n"
+            "description: Historical read-only fixture.\n---\n"
+            "references/read-workflows.md\nget_tenant_credit_balance\nlist_spending_policies\n"
+            "list_user_service_balances\nlist_policy_assigned_groups\nlist_group_users\n"
+            "get_user_basic_profile\nlist_policy_user_balances\n"
+        ).encode()
+        with tempfile.TemporaryDirectory(prefix="ccm-historical-plugin-test-") as directory:
+            path = Path(directory) / "historical.zip"
+            with zipfile.ZipFile(path, "w") as archive:
+                for name, value in files.items():
+                    archive.writestr(name, value)
+            self.assertTrue(self.validate(path)["importReady"])
+
+    def test_unlinked_write_reference_rejected(self) -> None:
+        files = self.files()
+        name = "skills/copilot-credit-management/SKILL.md"
+        files[name] = files[name].replace(b"references/write-workflows.md", b"unlinked-workflow.md")
+        self.mutated(files)
+
+    def test_write_authorization_confirmation_and_outcome_guidance_required(self) -> None:
+        for instruction in (b"Read-only remains the default", b"explicitly confirm this exact proposal",
+                            b"expiring single-use proposal token", b"parent-policy ETag",
+                            b"Read back", b"ambiguous network outcomes"):
+            with self.subTest(instruction=instruction):
+                files = self.files()
+                name = "skills/copilot-credit-management/references/write-workflows.md"
+                files[name] = files[name].replace(instruction, b"removed-guidance")
+                self.mutated(files)
+
     def test_packaged_aggregate_workflow_and_bounds(self) -> None:
         files = self.files()
         skill = files["skills/copilot-credit-management/SKILL.md"].decode()

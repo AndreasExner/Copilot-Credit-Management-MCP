@@ -3,12 +3,14 @@ export const projectNotices = {
     title: "Copilot Credit Management",
     body: `<p>An internal evaluation project connecting Copilot Cowork to a
 protected remote MCP server for Copilot credit balances and spending policies.</p>
-<p>Backend release 0.5.1 provides seven read-only tools, including resumable
+<p>Backend release 0.6.0 covers the 22 documented beta API operations and retains resumable
 server-side policy user balance tables, policy-assigned groups,
 group user membership, targeted basic user profiles and per-user service balance data where authorized and
 enabled. Membership reads may lag recent directory changes; a group roster does
-not prove policy enforcement or policy-specific consumption. The remaining operations and
-mutations are not enabled. Users sign in with their own authorized account;
+not prove policy enforcement or policy-specific consumption. Reads are the default.
+Optional policy, service, alert and reference mutations require separate server
+authorization, delegated write consent and explicit change confirmation.
+Users sign in with their own authorized account;
 there is no preset administrator account.</p>
 <p>This is a project-operated evaluation service, not a Microsoft-published
 application. Microsoft 365, Microsoft Graph and organizational access policies
@@ -23,7 +25,10 @@ service. It is not a replacement for your organization's approved privacy policy
 delegated Graph tokens, policy/group/user object identifiers, returned display
 names and principal names (including targeted basic-profile reads), tenant/user
 service balances and spending-policy responses in memory
-to fulfill the requested read. Aggregate progress and a replayable last response
+to fulfill the requested read or explicitly confirmed change. Prepared changes
+can contain target identifiers, proposed policy/settings values and an ETag in
+bounded caller-isolated memory until consumed or expired; they are not durable
+audit records. Aggregate progress and a replayable last response
 are kept in bounded caller-isolated memory for up to 15 minutes. No caller
 assertions or Graph tokens are stored in that progress state. Restart invalidates
 continuations; multiple replicas are not supported for aggregation.
@@ -48,9 +53,12 @@ contract or a Microsoft product endorsement.</p>
 <p>Use only accounts and data you are authorized to access. Microsoft Graph
 permissions, billing roles, Conditional Access and your organization's policies
 continue to apply. Administrator consent does not override those requirements.</p>
-<p>This release is read-only. It cannot create, update or delete spending
-policies, balances or allocations. User confirmation does not enable missing
-write tools. Verify returned data and its completeness before making financial
+<p>Writes are disabled by default. Optional changes to policies, service settings,
+alerts and assignment/recipient references require separate server authorization,
+appropriate delegated consent and explicit confirmation of a single-use proposal.
+Confirmation does not enable missing or unauthorized tools. No credit purchases,
+currency pricing or directory membership changes are supported.
+Verify returned data and its completeness before making financial
 or administrative decisions; missing quantities must not be assumed to be zero.</p>
 <p>No production uptime or financial-outcome guarantee is made by this
 evaluation notice. The operator must review security, privacy, functionality and

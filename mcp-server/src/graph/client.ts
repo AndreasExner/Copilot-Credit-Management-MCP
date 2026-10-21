@@ -4,6 +4,12 @@ import type { GetGraphToken } from "../auth/graph-obo.js";
 import { z } from "zod";
 import { ServiceError } from "../errors.js";
 import { RequestQueue } from "./request-queue.js";
+import {
+  policyQuerySchema, serviceBalanceQuerySchema, selectQuerySchema, userBalanceQuerySchema,
+  queryUrl, resourceId, writeSchemas,
+  type PolicyQuery, type ServiceBalanceQuery, type SelectQuery, type UserBalanceQuery,
+  type WriteOperation, type WriteParameters,
+} from "./contracts.js";
 
 export const graphBaseUrl = "https://graph.microsoft.com/beta/copilot/costManagement";
 const maximumResponseBytes = 1024 * 1024;
@@ -17,11 +23,14 @@ const userBasicProfileSchema = z.object({
 export interface GraphResult {
   data: unknown;
   requestId?: string;
+  etag?: string;
+  etagRefreshError?: ReturnType<ServiceError["toJSON"]>;
   timestamp: string;
 }
 
-function readPageUrl(path: string, nextLink: string | undefined, policies: boolean, caseInsensitive = !policies): string {
+export function readPageUrl(path: string, nextLink: string | undefined, policies: boolean, caseInsensitive = !policies): string {
   if (!nextLink) return `https://graph.microsoft.com${path}`;
+  if (nextLink.length > 16000) throw new ServiceError("invalid_next_link", "The continuation URL is too long.", 400);
   let url;
   try {
     url = new URL(nextLink);
@@ -41,21 +50,27 @@ function readPageUrl(path: string, nextLink: string | undefined, policies: boole
       ? "Only Graph policy continuation URLs are accepted."
       : "Only Graph continuation URLs for the requested resource are accepted.", 400);
   }
-  if (policies && url.searchParams.has("$top")) {
-    throw new ServiceError("unsupported_query", "$top is not supported by policy lists.", 400);
-  }
   return nextLink;
 }
 
-export function policyPageUrl(nextLink?: string): string {
-  return readPageUrl("/beta/copilot/costManagement/spendingPolicies", nextLink, true);
+function pageQuery(url: string, nextLink: string | undefined, query: PolicyQuery | ServiceBalanceQuery): string {
+  if (nextLink && Object.values(query).some((value) => value !== undefined)) {
+    throw new ServiceError("invalid_query", "Do not combine nextLink with initial query options.", 400);
+  }
+  return nextLink ? url : queryUrl(url, query);
 }
 
-export function userServiceBalancePageUrl(userId: string, nextLink?: string): string {
+export function policyPageUrl(nextLink?: string, query: PolicyQuery = {}): string {
+  return pageQuery(readPageUrl("/beta/copilot/costManagement/spendingPolicies", nextLink, true),
+    nextLink, policyQuerySchema.parse(query));
+}
+
+export function userServiceBalancePageUrl(userId: string, nextLink?: string, query: ServiceBalanceQuery = {}): string {
   if (!objectGuid.test(userId)) {
     throw new ServiceError("invalid_user_id", "An Entra user object GUID is required, not a name or email address.", 400);
   }
-  return readPageUrl(`/beta/copilot/costManagement/userBalances/${userId}/serviceBalances`, nextLink, false);
+  return pageQuery(readPageUrl(`/beta/copilot/costManagement/userBalances/${userId}/serviceBalances`, nextLink, false),
+    nextLink, serviceBalanceQuerySchema.parse(query));
 }
 
 export function userBasicProfileUrl(userId: string): string {
@@ -73,14 +88,23 @@ export function validateUserBasicProfile(data: unknown, userId: string) {
   return profile.data;
 }
 
-export function policyAssignedGroupsPageUrl(policyId: string, nextLink?: string): string {
+export function policyAssignedGroupsPageUrl(policyId: string, nextLink?: string, references = false): string {
   if (!policyId || policyId.length > 256 || /[\u0000-\u001f\u007f/\\?#]/.test(policyId) ||
       policyId === "." || policyId === "..") {
     throw new ServiceError("invalid_policy_id", "Use the policy identifier returned by the spending-policy list.", 400);
   }
   const path = `/beta/copilot/costManagement/spendingPolicies/${encodeURIComponent(policyId)}` +
-    "/microsoft.graph.selectedGroupsSpendingPolicy/assignedGroups";
+    `/microsoft.graph.selectedGroupsSpendingPolicy/assignedGroups${references ? "/$ref" : ""}`;
   return readPageUrl(path, nextLink, false, false);
+}
+
+export function policyUrl(policyId: string): string {
+  return `${graphBaseUrl}/spendingPolicies/${encodeURIComponent(resourceId.parse(policyId))}`;
+}
+
+function userBalanceUrl(userId: string): string {
+  if (!objectGuid.test(userId)) throw new ServiceError("invalid_user_id", "An Entra user object GUID is required.", 400);
+  return `${graphBaseUrl}/userBalances/${userId}`;
 }
 
 export function groupUsersPageUrl(groupId: string, transitive: boolean, nextLink?: string): string {
@@ -105,6 +129,33 @@ function graphErrorCode(data: unknown): string {
   if (typeof error !== "object" || error === null || !("code" in error)) return "graph_error";
   return typeof error.code === "string" && /^[\w.-]{1,100}$/.test(error.code)
     ? error.code : "graph_error";
+}
+
+function graphInnerError(data: unknown): Record<string, unknown> | undefined {
+  if (!data || typeof data !== "object" || !("error" in data) || !data.error || typeof data.error !== "object") return undefined;
+  const inner = "innerError" in data.error ? data.error.innerError
+    : "innererror" in data.error ? data.error.innererror : undefined;
+  function diagnostics(value: unknown, depth = 0): Record<string, unknown> | undefined {
+    if (!value || typeof value !== "object" || depth > 4) return undefined;
+    const result: Record<string, unknown> = {};
+    for (const key of ["code", "request-id", "client-request-id", "requestId", "date"]) {
+      const field = (value as Record<string, unknown>)[key];
+      if (typeof field === "string" && field.length <= 256) result[key] = field;
+    }
+    const nested = diagnostics((value as Record<string, unknown>).innerError, depth + 1);
+    if (nested) result.innerError = nested;
+    return Object.keys(result).length ? result : undefined;
+  }
+  return diagnostics(inner);
+}
+
+function responseEtag(response: Response, data: unknown): { etag?: string } {
+  const header = response.headers.get("etag");
+  if (header) return { etag: header };
+  if (data && typeof data === "object" && "@odata.etag" in data && typeof data["@odata.etag"] === "string") {
+    return { etag: data["@odata.etag"] };
+  }
+  return {};
 }
 
 async function readJson(response: Response): Promise<unknown> {
@@ -148,6 +199,103 @@ export class GraphClient {
 
   async get(actor: Actor, uri: string, scope: string, consistencyLevel?: "eventual",
     overallDeadline?: number): Promise<GraphResult> {
+    return this.request(actor, uri, scope, "GET", undefined, undefined, consistencyLevel, overallDeadline);
+  }
+
+  getSpendingPolicy(actor: Actor, policyId: string, query: SelectQuery = {}) {
+    return this.get(actor, queryUrl(policyUrl(policyId), selectQuerySchema.parse(query)), "CopilotCostManagement-Policy.Read.All");
+  }
+
+  listPolicyServiceSettings(actor: Actor, policyId: string, query: SelectQuery = {}, nextLink?: string) {
+    const path = new URL(`${policyUrl(policyId)}/serviceSettings`).pathname;
+    const url = readPageUrl(path, nextLink, false, false);
+    return this.get(actor, pageQuery(url, nextLink, selectQuerySchema.parse(query)), "CopilotCostManagement-Policy.Read.All");
+  }
+
+  getPolicyServiceSetting(actor: Actor, policyId: string, serviceId: string, query: SelectQuery = {}) {
+    return this.get(actor, queryUrl(`${policyUrl(policyId)}/serviceSettings/${encodeURIComponent(resourceId.parse(serviceId))}`,
+      selectQuerySchema.parse(query)), "CopilotCostManagement-Policy.Read.All");
+  }
+
+  getPolicyAlertSettings(actor: Actor, policyId: string, query: SelectQuery = {}) {
+    return this.get(actor, queryUrl(`${policyUrl(policyId)}/emailThresholdSettings`, selectQuerySchema.parse(query)),
+      "CopilotCostManagement-Policy.Read.All");
+  }
+
+  listPolicyAlertRecipients(actor: Actor, policyId: string, references = false, nextLink?: string) {
+    const path = new URL(`${policyUrl(policyId)}/emailThresholdSettings/recipients${references ? "/$ref" : ""}`).pathname;
+    return this.get(actor, readPageUrl(path, nextLink, false, false), "CopilotCostManagement-Policy.Read.All");
+  }
+
+  getUserBalance(actor: Actor, userId: string, query: UserBalanceQuery = {}) {
+    return this.get(actor, queryUrl(userBalanceUrl(userId), userBalanceQuerySchema.parse(query)),
+      "CopilotCostManagement-UserData.Read.All");
+  }
+
+  getUserServiceBalance(actor: Actor, userId: string, serviceId: string, query: SelectQuery = {}) {
+    return this.get(actor, queryUrl(`${userBalanceUrl(userId)}/serviceBalances/${encodeURIComponent(resourceId.parse(serviceId))}`,
+      selectQuerySchema.parse(query)), "CopilotCostManagement-UserData.Read.All");
+  }
+
+  async write<O extends WriteOperation>(actor: Actor, operation: O, input: WriteParameters<O>): Promise<GraphResult> {
+    if (this.config.enableCostManagementWrites !== true) {
+      throw new ServiceError("writes_disabled", "Cost management writes are disabled by server configuration.", 403);
+    }
+    const parameters = writeSchemas[operation].parse(input);
+    const parent = "policyId" in parameters ? policyUrl(parameters.policyId) : `${graphBaseUrl}/spendingPolicies`;
+    let uri = parent;
+    let method: "POST" | "PATCH" | "DELETE";
+    let body: unknown = "body" in parameters ? parameters.body : undefined;
+    let assignment = false;
+    switch (operation) {
+      case "create_spending_policy": method = "POST"; break;
+      case "update_spending_policy": method = "PATCH"; break;
+      case "delete_spending_policy": method = "DELETE"; break;
+      case "add_policy_assigned_group":
+      case "remove_policy_assigned_group": {
+        if (!("groupId" in parameters)) throw new ServiceError("invalid_parameters", "groupId is required.", 400);
+        assignment = true;
+        method = operation === "add_policy_assigned_group" ? "POST" : "DELETE";
+        uri += "/microsoft.graph.selectedGroupsSpendingPolicy/assignedGroups" +
+          (method === "POST" ? "/$ref" : `/${parameters.groupId}/$ref`);
+        body = method === "POST" ? { "@odata.id": `https://graph.microsoft.com/beta/groups/${parameters.groupId}` } : undefined;
+        break;
+      }
+      case "create_policy_service_setting": method = "POST"; uri += "/serviceSettings"; break;
+      case "update_policy_service_setting":
+        if (!("serviceId" in parameters) || typeof parameters.serviceId !== "string") throw new ServiceError("invalid_parameters", "serviceId is required.", 400);
+        method = "PATCH"; uri += `/serviceSettings/${encodeURIComponent(parameters.serviceId)}`; break;
+      case "update_policy_alert_settings": method = "PATCH"; uri += "/emailThresholdSettings"; break;
+      case "delete_policy_alert_settings": method = "DELETE"; uri += "/emailThresholdSettings"; break;
+      case "add_policy_alert_recipient":
+      case "remove_policy_alert_recipient": {
+        if (!("userId" in parameters)) throw new ServiceError("invalid_parameters", "userId is required.", 400);
+        method = operation === "add_policy_alert_recipient" ? "POST" : "DELETE";
+        uri += "/emailThresholdSettings/recipients" +
+          (method === "POST" ? "/$ref" : `/${parameters.userId}/$ref`);
+        body = method === "POST" ? { "@odata.id": `https://graph.microsoft.com/beta/users/${parameters.userId}` } : undefined;
+        break;
+      }
+      default: throw new ServiceError("invalid_operation", "Unsupported cost management write.", 400);
+    }
+    const scope = assignment ? "CopilotCostManagement-Assignment.ReadWrite.All" : "CopilotCostManagement-Policy.ReadWrite.All";
+    const result = await this.request(actor, uri, scope, method, body, "etag" in parameters ? parameters.etag : undefined);
+    // A successful write must never be repeated because a subsequent ETag refresh failed.
+    if (!result.etag && "policyId" in parameters && operation !== "delete_spending_policy") {
+      try {
+        const refreshed = await this.get(actor, parent, assignment ? "CopilotCostManagement-Policy.Read.All" : scope);
+        if (refreshed.etag) result.etag = refreshed.etag;
+        else result.etagRefreshError = new ServiceError("missing_etag", "Read the parent policy before another mutation.", 502).toJSON();
+      } catch (error) {
+        result.etagRefreshError = error instanceof ServiceError ? error.toJSON()
+          : new ServiceError("etag_refresh_failed", "Write succeeded; read the parent policy before another mutation.", 502).toJSON();
+      }
+    }
+    return result;
+  }
+
+  private async request(actor: Actor, uri: string, scope: string, method: "GET" | "POST" | "PATCH" | "DELETE",
+    body?: unknown, etag?: string, consistencyLevel?: "eventual", overallDeadline?: number): Promise<GraphResult> {
     const deadline = Math.min(Date.now() + this.config.graphTimeoutMs, overallDeadline ?? Infinity);
     if (deadline <= Date.now()) {
       throw new ServiceError("graph_timeout", "The Graph request has no remaining time budget.", 504);
@@ -160,15 +308,18 @@ export class GraphClient {
           throw new ServiceError("graph_timeout", "Graph authentication exceeded the request time budget.", 504);
         }
         const response = await this.fetcher(uri, {
-          method: "GET",
+          method,
           redirect: "error",
           headers: {
             authorization: `Bearer ${token}`, accept: "application/json",
             ...(consistencyLevel ? { ConsistencyLevel: consistencyLevel } : {}),
+            ...(body !== undefined ? { "content-type": "application/json" } : {}),
+            ...(etag ? { "If-Match": etag } : {}),
           },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
           signal,
         });
-        const data = await readJson(response);
+        const data = response.status === 204 ? null : await readJson(response);
         const requestId = response.headers.get("request-id") ?? undefined;
         if (!response.ok) {
           const retryAfter = retryAfterSeconds(response.headers.get("retry-after"));
@@ -177,22 +328,28 @@ export class GraphClient {
           }
           throw new ServiceError(
             graphErrorCode(data),
-            `Microsoft Graph returned HTTP ${response.status}. Check permission, consent, user role and endpoint availability.`,
+            response.status === 412
+              ? "The parent-policy ETag is stale (HTTP 412). Read fresh policy state and prepare and explicitly confirm a new mutation; do not retry blindly."
+              : `Microsoft Graph returned HTTP ${response.status}. Check permission, consent, user role and endpoint availability.`,
             response.status,
             retryAfter,
             requestId,
+            graphInnerError(data),
           );
         }
         return {
           data,
           ...(requestId ? { requestId } : {}),
+          ...responseEtag(response, data),
           timestamp: new Date().toISOString(),
         };
       } catch (error) {
         if (error instanceof ServiceError) throw error;
         throw new ServiceError(
           signal.aborted ? "graph_timeout" : "graph_network_error",
-          signal.aborted ? "The Graph request exceeded its time budget." : "The Graph connection failed.",
+          method !== "GET"
+            ? "The Graph mutation response was not received. Its outcome may be unknown; inspect current state before preparing and confirming another mutation. Do not retry blindly."
+            : signal.aborted ? "The Graph request exceeded its time budget." : "The Graph connection failed.",
           signal.aborted ? 504 : 502,
         );
       }

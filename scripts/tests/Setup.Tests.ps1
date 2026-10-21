@@ -216,6 +216,29 @@ try {
     Assert-Test ($profilesOnly[0] -notmatch 'UserData|Assignment|GroupMember') 'standalone profile option must not implicitly request roster scopes'
     $standaloneProfiles = Get-Content -LiteralPath "$testRoot\.azure\consent-profiles-state.json" -Raw | ConvertFrom-Json
     Assert-Test ($standaloneProfiles.requestedScopes.Count -eq 3) 'standalone profile consent is the two defaults plus basic profile read'
+    $assignmentsOnly = & "$testRoot\scripts\New-GraphConsentUrl.ps1" -McpPublicUrl $parameters.McpPublicUrl -IncludePolicyAssignments
+    Assert-Test ($assignmentsOnly[0] -like '*CopilotCostManagement-Assignment.Read.All*') 'assignment-only reads request their exact delegated permission'
+    Assert-Test ($assignmentsOnly[0] -notmatch 'ReadWrite|GroupMember|UserData|User.Read') 'assignment-only reads must not acquire roster, profile or write access'
+    $assignmentState = Get-Content -LiteralPath "$testRoot\.azure\consent-assignments-state.json" -Raw | ConvertFrom-Json
+    Assert-Test ($assignmentState.requestedScopes.Count -eq 3) 'standalone assignments require the defaults plus assignment read'
+    $policyWrites = & "$testRoot\scripts\New-GraphConsentUrl.ps1" -McpPublicUrl $parameters.McpPublicUrl -IncludePolicyWrites
+    Assert-Test ($policyWrites[0] -like '*CopilotCostManagement-Policy.ReadWrite.All*') 'policy writes require explicit policy write consent'
+    Assert-Test ($policyWrites[0] -notmatch 'Assignment|GroupMember|UserData|User.Read') 'policy writes must not implicitly add assignments or directory access'
+    $policyWriteState = Get-Content -LiteralPath "$testRoot\.azure\consent-policy-writes-state.json" -Raw | ConvertFrom-Json
+    Assert-Test ($policyWriteState.requestedScopes.Count -eq 3) 'policy writes request only one additional scope'
+    $assignmentWrites = & "$testRoot\scripts\New-GraphConsentUrl.ps1" -McpPublicUrl $parameters.McpPublicUrl -IncludeAssignmentWrites
+    Assert-Test ($assignmentWrites[0] -like '*CopilotCostManagement-Assignment.ReadWrite.All*') 'assignment writes require their exact write permission'
+    Assert-Test ($assignmentWrites[0] -notmatch 'Policy.ReadWrite|GroupMember|UserData|User.Read') 'assignment writes must not implicitly add policy or directory write access'
+    $assignmentWriteState = Get-Content -LiteralPath "$testRoot\.azure\consent-assignment-writes-state.json" -Raw | ConvertFrom-Json
+    Assert-Test ($assignmentWriteState.requestedScopes.Count -eq 3) 'assignment writes request only one additional scope'
+    $allWrites = & "$testRoot\scripts\New-GraphConsentUrl.ps1" -McpPublicUrl $parameters.McpPublicUrl -IncludePolicyWrites -IncludeAssignmentWrites
+    Assert-Test ($allWrites[0] -like '*Policy.ReadWrite.All*' -and $allWrites[0] -like '*Assignment.ReadWrite.All*') 'both write families must be explicitly selectable'
+    Assert-Test ($allWrites[-1] -like '*Billing Administrator*') 'write consent must disclose the additional runtime role requirement'
+    $allWriteState = Get-Content -LiteralPath "$testRoot\.azure\consent-writes-state.json" -Raw | ConvertFrom-Json
+    Assert-Test ($allWriteState.requestedScopes.Count -eq 4) 'full write consent is the two defaults plus two write families'
+    Assert-Test ((Get-Content -LiteralPath "$testRoot\.azure\consent-state.json" -Raw) -eq $originalConsent) 'write consent must preserve original read proof'
+    Assert-Test ((Get-Content -LiteralPath "$testRoot\.azure\consent-userdata-state.json" -Raw) -eq $originalUserData) 'write consent must preserve UserData proof'
+    Assert-Test ((Get-Content -LiteralPath "$testRoot\.azure\consent-roster-state.json" -Raw) -eq $originalRoster) 'write consent must preserve roster proof'
     Assert-Test ($script:counts.grants -eq $before.grants) 'printing consent URL must not grant consent'
     $failed = $false
     $invalid = $parameters.Clone()

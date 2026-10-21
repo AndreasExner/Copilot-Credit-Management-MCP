@@ -25,8 +25,42 @@ service. Configure your own authorized single-tenant deployment. Actual tenant,
 subscription, application and resource identifiers belong only in ignored local
 state; the source manifest contains explicit configuration markers.
 
-Version 0.5.1 implements seven read-only MCP tools. The original five reads
-remain compatible:
+Version 0.6.0 extends the public API coverage while retaining the original
+seven tools listed below. The existing evaluation backend was updated on
+2026-10-21; optional writes were subsequently enabled with explicit user approval.
+Public release publication is separate.
+The 0.5.1 rollout and user acceptance below are historical evidence, not live
+acceptance of the new operations.
+
+**0.6.0 rollout (2026-10-21):** existing-app deployment succeeded; the new
+healthy revision receives 100% traffic. Live health/notices/OAuth metadata and
+anonymous/invalid-token MCP 401 were verified. Full configuration, template,
+identity, tags and location match the predeployment snapshot except for image.
+In-container SDK discovery confirms version 0.6.0, 14 read-only tools and writes
+disabled, with zero Graph calls. The configured plugin ZIP passes schema/archive
+checks with stable app/OAuth IDs. On 2026-10-21 the user reported that the plugin
+test worked. This records successful user-reported acceptance of the deployed
+read-only plugin, not independent inspection of its output or proof that every
+new endpoint was tested. Writes were disabled during that test; no consent grants
+or test mutations were performed by the assistant.
+
+**Subsequent write enablement (2026-10-21):** the user explicitly approved all
+eleven optional mutations. The existing app now opts in with
+enableCostManagementWrites=true; infrastructure defaults remain false.
+The healthy revision receives 100% traffic and SDK discovery confirms
+26 tools: 14 reads, preparation and eleven mutations, with zero Graph calls.
+Exact live comparison confirms only the runtime flag changed; image, identity,
+ingress, resource limits, scaling and other settings are unchanged.
+113 targeted API contract/HTTP tests, both IaC entrypoint builds, offline setup,
+scoped Azure validation and health/auth checks pass.
+Both delegated write consent scopes have a prepared admin-review URL; no
+consent was granted by the assistant. After write enablement and consent
+instructions, the user reported a successful test on 2026-10-21. This records
+user-reported write-workflow acceptance, not independent inspection of grants,
+mutation results or proof that all eleven operations were exercised.
+Consent, applicable runtime roles and per-change confirmation remain required.
+
+The original seven reads remain compatible:
 
 - `get_tenant_credit_balance`
 - `list_spending_policies`, including validated, unchanged continuation URLs
@@ -60,8 +94,10 @@ OAuth metadata, 401 rejection, exact unchanged resource controls and seven
 SDK registrations with advertised backoff were verified. Registration made
 zero Graph calls. All 183 backend tests, 26 package tests, typecheck, build
 and offline setup tests pass, including six timeout/429/503 recovery cases
-from 35 to 53 distinct users. Actual 0.5.1 Cowork rendered-output acceptance
-remains pending; static Skill checks are not proof of whole-credit UI output.
+from 35 to 53 distinct users. The user reported positive Cowork acceptance of
+0.5.1 on 2026-10-13. This closes the user-acceptance gate; the actual table,
+individual Graph grants and UI output were not independently inspected.
+Static Skill checks alone are not proof of whole-credit UI output.
 No new tools, permissions or resources were introduced.
 
 ### Basic profiles: missing user names
@@ -158,26 +194,19 @@ The user reports a successful **Cowork -> MCP -> OBO -> Graph** read on
 2026-10-08. This clears the original connectivity prerequisite; the assistant
 did not independently observe the response or verify both tools.
 
-The privately provided API guide, dated 2026-09-18 and excluded from this repository,
-marks the other 20 operations as planned, not currently confirmed available.
-These originally comprised nine further reads and 11 mutations. It documents permissions
-and roles only for the two available reads and does not specify the planned
-write payloads. Current authorized availability, permissions/roles and request
-contracts are required before enabling those tools. Do not infer them from the
-successful existing read or from the names of the planned routes.
+The [public Cost Management API overview](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/api/admin-settings/cost-management/overview)
+now documents 22 operations. It supersedes the old private early-access inventory;
+that ignored historical document is not redistributed or used as the current
+contract. The initial audit found all seven existing tools represented in the
+Skill, but only four of the 22 API operations implemented directly. Directory
+membership, basic profiles and aggregation are supporting helpers, not three
+additional operations in that denominator.
 
-The user's newer [public example](https://gist.github.com/joerodgers/3774e34e1075128a63a5a372e47e324f),
-updated 2026-10-08, demonstrates the user-service-balance route with a user GUID
-and the additional delegated UserData read scope. This narrowly evidenced
-operation is now implemented and deployed; the user also reports the updated
-plugin working on 2026-10-09. The exact Graph result and additional grant were
-not independently inspected. This does not prove a separate total-user
-balance endpoint, all other planned operations or any write contract.
-With the separate assigned-groups read now implemented, seven additional
-cost-management reads and 11 mutations remain deferred. Directory membership
-is supporting Graph functionality, not another cost-management operation.
-There is no write endpoint,
-anonymous MCP mode or app-only Graph fallback.
+Source 0.6.0 adds seven reads and eleven optional mutations. The Skill uses the
+same dynamic connector discovery; there is no separate static plugin action list.
+See [public API coverage and optional writes](#public-api-coverage-and-optional-writes).
+No anonymous MCP mode or app-only Graph fallback is introduced. Public
+documentation and offline tests do not establish live tenant availability.
 
 The [0.5.1 template ZIP](https://github.com/AndreasExner/Copilot-Credit-Management-MCP/releases/download/v0.5.1/copilot-credit-management-0.5.1-template.zip)
 includes the corresponding integrated Skill without deployment identifiers.
@@ -271,55 +300,117 @@ The per-user balances are service data, not policy-specific financial totals.
 Remembered Cowork UI discrepancy: 0.2.0 was observed as 2.0.0; the user also
 reports 0.3.0 displayed as 3.0.0 and, on 2026-10-12, 0.4.0 displayed as 4.0.0.
 The latter two are user-reported. Cause unknown; no 0.5.0 display is verified.
+On 2026-10-21, after the 0.6.0 rollout, the user reported the plugin displaying
+7.0.0. The configured ZIP manifest and deployed backend declare 0.6.0; the new
+UI report is not independently inspected and does not establish the cause or
+successful Graph acceptance.
 Use the actual manifest version and do not change stable
 app/OAuth IDs or apply a speculative version workaround.
 
-### Write-operation feasibility
+### Public API coverage and optional writes
 
-MCP can expose write tools in principle; this server, adapter and Skill remain
-read-only. Neither plugin import, administrator consent nor a user's
-confirmation creates a missing write tool. Actual Cowork mutation support and
-tenant governance must be checked separately from backend/API support.
+All paths below are relative to `/beta/copilot/costManagement`. GET-$ref
+representations of group/recipient lists are variants, not extra operations.
 
-The public example names two candidate delegated write scopes:
-`CopilotCostManagement-Policy.ReadWrite.All` (P) and
-`CopilotCostManagement-Assignment.ReadWrite.All` (A).
-These names are evidence for review, not a complete operation-specific
-permission/role contract or proof that writes work in this tenant.
+| Resource | Read operations | Optional mutations |
+| --- | --- | --- |
+| Tenant credits | GET getTenantCreditBalance | None |
+| Policies | List; get by opaque policy ID | Create; update; delete |
+| Selected-groups audience | List assignedGroups, optionally references | Add/remove group reference |
+| Service settings | List; get by service ID | Add setting; update state |
+| Email threshold settings | Get | Upsert/update; delete configuration |
+| Email recipients | List, optionally references | Add/remove user reference |
+| User balance | Get by user GUID, optionally expand serviceBalances | None |
+| User service balances | List; get by case-sensitive service ID | None |
+| **Total** | **11 reads** | **11 mutations** |
 
-Assessment of all eleven mutations:
+Existing directory/profile/aggregate helpers remain available in addition.
+The default inventory is 14 read tools; an explicitly write-enabled backend
+adds eleven mutation tools and one preparation tool, for 26 tools total.
+Queries use operation-specific schemas: policy and service-balance filter
+dialects differ. Supported initial select/top/count/orderby/filter options are
+not added to a continuation; follow the entire returned nextLink unchanged,
+including `$top`. The documented tenant-balance path has no function parentheses.
 
-| Operation | Candidate scope evidence | Contract / authorization status | Read-back capability needed |
-| --- | --- | --- | --- |
-| Create policy | P, public example only | Current creation schema, identifiers, role and tenant availability unverified | Created policy detail |
-| Update policy | P, public example only | Writable fields, patch/concurrency semantics, role and tenant availability unverified | Policy detail and requested field changes |
-| Delete policy | P, public example only | Deletion effects, preconditions, role and tenant availability unverified | Authorized policy inventory/detail absence |
-| Assign group | A, public example only | Reference payload, targeting constraints, role and tenant availability unverified | Complete assigned-group list |
-| Remove group | A, public example only | Relationship deletion contract, role and tenant availability unverified | Complete assigned-group list |
-| Add service settings | No verified per-operation scope mapping | Body schema, service identifiers, role and tenant availability unverified | Policy service settings |
-| Update service settings | No verified per-operation scope mapping | Writable fields, patch semantics, role and tenant availability unverified | Policy service settings |
-| Update email thresholds | No verified per-operation scope mapping | Threshold schema, validation, role and tenant availability unverified | Policy notification settings |
-| Remove email thresholds | No verified per-operation scope mapping | Removal effects, role and tenant availability unverified | Policy notification settings |
-| Add notification recipient | No verified per-operation scope mapping | Reference payload, recipient constraints, role and tenant availability unverified | Complete recipient list |
-| Remove notification recipient | No verified per-operation scope mapping | Relationship removal contract, role and tenant availability unverified | Complete recipient list |
+All existing-policy and child/reference mutations require the current
+parent-policy ETag in `If-Match`. Each change advances that ETag. A 412 conflict
+requires re-reading state and a newly confirmed proposal, never wildcard
+preconditions or silent replay. Mutation transport failures can have an unknown
+outcome; inspect authorized read-back before a newly approved attempt.
 
-**None is implementation-ready on the verified evidence currently available.**
-This means prerequisites are unresolved, not that Graph necessarily rejects
-all writes. The confidential historical guide is not a current write contract,
-and successful reads do not demonstrate write availability. Most required
-detail/settings/recipient read-back tools are also not implemented; assigned
-groups are available, but that alone does not complete the write contract.
-No mutation was executed as a discovery probe, and no write consent is prepared.
+Writes remain disabled by default and need separate server authorization,
+appropriate delegated Graph consent and a caller-bound expiring single-use
+proposal confirmed for the exact action, target, values and ETag. Importing
+the plugin, broad consent or a previous confirmation is not enough. The
+[packaged write workflow](cowork-plugin/appPackage/skills/copilot-credit-management/references/write-workflows.md)
+defines preparation, confirmation, execution and read-back sequences.
 
-A later, separately approved write plan must establish exact current
-methods/paths/identifier constraints, typed request/response contracts,
-per-operation delegated scopes and signed-in-user roles, error/concurrency
-behavior and authorized read-back. Do not substitute arbitrary JSON or a
-read-only role for these prerequisites. It must also include explicit
-change previews and user confirmation, actor-bound expiring single-use
-proposals, replay/concurrency protection, read-back verification and explicit
-unknown-outcome handling without blind mutation retries. Read-only annotations
-are not an authorization boundary; writes need enforced authorization.
+The server defaults to `ENABLE_COST_MANAGEMENT_WRITES=false`; only the exact
+value `true` opts into registering the preparation tool and eleven mutations.
+Existing delegated `Mcp.Read` remains the transport admission scope; it is not
+Graph write consent and there is no new `Mcp.Write` scope. When opted in, allowed
+connector clients and authorized signed-in users can request proposals, but
+each mutation still needs its own delegated Graph write authorization and
+confirmation token. Review that expanded authority before changing the flag.
+Both infrastructure entrypoints expose `enableCostManagementWrites` with a
+`false` default and forward it to the runtime flag. Opt in with the boolean
+parameter only for an explicitly approved deployment; do not rely on a manual
+environment edit that a later infrastructure rollout could overwrite.
+
+`prepare_cost_management_write({operation, parameters})` returns a preview,
+consequences, confirmationToken and expiresAt. After the human confirms that
+exact preview, the matching mutation receives identical parameters plus
+confirmationToken and confirmed=true. Tokens are caller/client/action/payload/
+ETag-bound, five-minute, process-local and consumed before dispatch. The flag
+and token checks enforce the backend workflow; a token or model-supplied boolean
+alone cannot attest that a human actually confirmed. Clients must perform that
+interaction. Restarting invalidates proposals; no durable audit log is implied.
+Pending proposals are bounded to 50 per tenant/user/client identity and 10,000
+globally. Successful writes return the parent `etag` where available; a separate
+`etagRefreshError` means the mutation was accepted but refreshing that metadata
+failed. Do not repeat it; obtain fresh state before another proposal.
+
+Consent preparation prints a review URL only; it never grants permissions:
+
+```powershell
+# Assignment read without directory membership or user-balance access:
+$approvedMcpUrl = Read-Host 'Approved HTTPS MCP endpoint (ending in /mcp)'
+pwsh -NoProfile -File .\scripts\New-GraphConsentUrl.ps1 -McpPublicUrl $approvedMcpUrl -IncludePolicyAssignments
+# Request only the explicitly needed write family, or both flags if approved:
+pwsh -NoProfile -File .\scripts\New-GraphConsentUrl.ps1 -McpPublicUrl $approvedMcpUrl -IncludePolicyWrites
+pwsh -NoProfile -File .\scripts\New-GraphConsentUrl.ps1 -McpPublicUrl $approvedMcpUrl -IncludeAssignmentWrites
+```
+
+The existing two default read scopes are unchanged. Policy/service/alert/
+recipient writes use `CopilotCostManagement-Policy.ReadWrite.All`; audience
+references use `CopilotCostManagement-Assignment.ReadWrite.All`. Read consent
+and state files remain separate. Policy creation additionally requires the
+signed-in user's Billing Administrator or Global Administrator role.
+
+Limits use concrete limited/unlimited credit quantities; zero is not unlimited.
+Audience is immutable, status/audit fields are server-managed and services are
+disabled with PATCH, not DELETE. Last-group/last-enabled-service restrictions
+are Graph preconditions. Alert PATCH merges omissions, rejects null and permits
+thresholds=[]; deleting alert configuration retains recipient references.
+Configure disabled alerts, add recipients, then separately confirm enabling.
+Reference removal never deletes directory objects or membership.
+
+No currency prices, invoices, purchases or invented policy-status action are
+supported. Parent user balances cannot be listed tenant-wide. Preserve partial
+evaluation, freshness, access decisions and unevaluatedServices rather than
+turning unavailable data into zero. All operations remain beta, not production
+supported. Local API parity does not imply live mutation or write acceptance.
+
+Local 0.6.0 verification: all 295 backend tests and 31 package tests pass,
+along with TypeScript typecheck/build, offline setup tests and diff checks.
+The neutral six-file template passes manifest 1.29/archive validation and is
+explicitly not import-ready until locally configured. Tests cover all API
+routes, typed payloads, ETags, missing write consent, proposal isolation/
+expiry/replay/concurrent use and mocked Graph lifecycle refusals. Those
+refusals are enforced by Graph, not replaced by speculative client checks.
+No real tenant mutation was performed by the assistant. The separately
+authorized backend rollout and subsequent user-reported read/write acceptance
+are recorded under Current delivery stage.
 
 ## Authentication
 

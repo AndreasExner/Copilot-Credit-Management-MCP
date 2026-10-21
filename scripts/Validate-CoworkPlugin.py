@@ -47,8 +47,14 @@ def validate(package: Path, schema_path: Path, tenant: str, mcp_url: str, refere
         entries = archive.infolist()
         names = [entry.filename for entry in entries]
         require(len(names) == len(set(names)), "Duplicate archive entries are not allowed.")
-        require(set(names) == expected_files, "Archive must contain exactly the allowlisted plugin files at the root.")
         require(sum(entry.file_size for entry in entries) <= 1024 * 1024, "Plugin exceeds the 1 MiB project package limit.")
+        require("manifest.json" in names, "Archive must contain manifest.json.")
+        version = json.loads(archive.read("manifest.json"))["version"]
+        require(isinstance(version, str) and re.fullmatch(r"\d+\.\d+\.\d+", version) is not None,
+                "Invalid package version.")
+        if tuple(map(int, version.split("."))) >= (0, 6, 0):
+            expected_files.add("skills/copilot-credit-management/references/write-workflows.md")
+        require(set(names) == expected_files, "Archive must contain exactly the allowlisted plugin files at the root.")
         for name in names:
             path = PurePosixPath(name)
             require(not path.is_absolute() and ".." not in path.parts and "\\" not in name, "Unsafe archive path.")
@@ -142,8 +148,24 @@ def validate(package: Path, schema_path: Path, tenant: str, mcp_url: str, refere
         tools.append("get_user_basic_profile")
     if tuple(map(int, manifest["version"].split("."))) >= (0, 5, 0):
         tools.append("list_policy_user_balances")
+    if tuple(map(int, manifest["version"].split("."))) >= (0, 6, 0):
+        tools.extend([
+            "get_spending_policy", "list_policy_service_settings", "get_policy_service_setting",
+            "get_policy_alert_settings", "list_policy_alert_recipients", "get_user_balance",
+            "get_user_service_balance", "prepare_cost_management_write", "create_spending_policy",
+            "update_spending_policy", "delete_spending_policy", "add_policy_assigned_group",
+            "remove_policy_assigned_group", "create_policy_service_setting", "update_policy_service_setting",
+            "update_policy_alert_settings", "delete_policy_alert_settings", "add_policy_alert_recipient",
+            "remove_policy_alert_recipient",
+        ])
+        require("references/write-workflows.md" in skill, "The skill must reference its packaged write workflow.")
+        writes = payloads["skills/copilot-credit-management/references/write-workflows.md"].decode("utf-8")
+        for instruction in ("Read-only remains the default", "explicitly confirm this exact proposal",
+                            "expiring single-use proposal token", "parent-policy ETag",
+                            "Read back", "ambiguous network outcomes"):
+            require(instruction in writes, f"Write workflow is missing required guidance: {instruction}")
     for tool in tools:
-        require(tool in skill, "The skill must describe every read tool in this release.")
+        require(tool in skill, f"The skill must describe every tool in this release: {tool}")
 
     for name, size in (("color.png", 192), ("outline.png", 32)):
         png = payloads[name]
