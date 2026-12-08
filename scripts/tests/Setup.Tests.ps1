@@ -238,6 +238,22 @@ try {
     Assert-Test ($allWriteState.requestedScopes.Count -eq 4) 'full write consent is the two defaults plus two write families'
     Assert-Test ((Get-Content -LiteralPath "$testRoot\.azure\consent-state.json" -Raw) -eq $originalConsent) 'write consent must preserve original read proof'
     Assert-Test ((Get-Content -LiteralPath "$testRoot\.azure\consent-userdata-state.json" -Raw) -eq $originalUserData) 'write consent must preserve UserData proof'
+    $reports = & "$testRoot\scripts\New-GraphConsentUrl.ps1" -McpPublicUrl $parameters.McpPublicUrl -IncludeReports
+    Assert-Test ($reports[0] -like '*CopilotCostManagement-Reports.Read.All*' -and $reports[0] -like '*CopilotCostManagement-UserData.Read.All*') 'usage reports need Reports and UserData read'
+    Assert-Test ($reports[0] -notmatch 'ReadWrite|CreditReq|GroupMember|User.Read.Basic|Assignment') 'usage reports must not add write, credit request or directory access'
+    $reportState = Get-Content -LiteralPath "$testRoot\.azure\consent-reports-state.json" -Raw | ConvertFrom-Json
+    Assert-Test ($reportState.requestedScopes.Count -eq 4) 'usage reports request the defaults plus Reports and UserData'
+    $creditReads = & "$testRoot\scripts\New-GraphConsentUrl.ps1" -McpPublicUrl $parameters.McpPublicUrl -IncludeCreditRequests
+    Assert-Test ($creditReads[0] -like '*CreditReq.Read.All*' -and $creditReads[0] -notmatch 'CreditReq.ReadWrite|UserData|Reports|Policy.ReadWrite') 'credit request reads request only their read scope'
+    $creditReadState = Get-Content -LiteralPath "$testRoot\.azure\consent-credit-requests-state.json" -Raw | ConvertFrom-Json
+    Assert-Test ($creditReadState.requestedScopes.Count -eq 3) 'credit request reads request one additional scope'
+    $creditWrites = & "$testRoot\scripts\New-GraphConsentUrl.ps1" -McpPublicUrl $parameters.McpPublicUrl -IncludeCreditRequestWrites
+    Assert-Test ($creditWrites[0] -like '*CreditReq.ReadWrite.All*' -and $creditWrites[0] -like '*CreditReq.Read.All*') 'credit request decisions request read and write scopes'
+    Assert-Test ($creditWrites[0] -notmatch 'Policy.ReadWrite|Assignment|UserData|Reports') 'credit request writes must not add policy or report access'
+    Assert-Test ($creditWrites[-1] -like '*AI Administrator*') 'credit request consent must disclose the runtime role requirement'
+    $creditWriteState = Get-Content -LiteralPath "$testRoot\.azure\consent-credit-request-writes-state.json" -Raw | ConvertFrom-Json
+    Assert-Test ($creditWriteState.requestedScopes.Count -eq 4) 'credit request writes request two additional scopes'
+    Assert-Test ((Get-Content -LiteralPath "$testRoot\.azure\consent-state.json" -Raw) -eq $originalConsent) 'new consent modes must preserve original read proof'
     Assert-Test ((Get-Content -LiteralPath "$testRoot\.azure\consent-roster-state.json" -Raw) -eq $originalRoster) 'write consent must preserve roster proof'
     Assert-Test ($script:counts.grants -eq $before.grants) 'printing consent URL must not grant consent'
     $failed = $false

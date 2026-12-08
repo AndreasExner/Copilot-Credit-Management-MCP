@@ -16,7 +16,8 @@ const log = (record: Record<string, string | number>) => {
 };
 const app = createApp(config, {
   authenticate: createAuthenticator(config),
-  createServer: (actor) => createReadServer(actor, graph, policyBalances, writes),
+  createServer: (actor) => createReadServer(actor, graph, policyBalances, writes,
+    { usageDetailReads: config.enableUsageDetailReads !== false }),
   log,
 });
 const httpServer = app.listen(config.port, "0.0.0.0", () => {

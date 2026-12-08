@@ -7,7 +7,10 @@ param(
     [switch]$IncludeUserProfiles,
     [switch]$IncludePolicyAssignments,
     [switch]$IncludePolicyWrites,
-    [switch]$IncludeAssignmentWrites
+    [switch]$IncludeAssignmentWrites,
+    [switch]$IncludeReports,
+    [switch]$IncludeCreditRequests,
+    [switch]$IncludeCreditRequestWrites
 )
 . "$PSScriptRoot\Azure-Helpers.ps1"
 if ($McpPublicUrl.Scheme -ne 'https' -or $McpPublicUrl.AbsolutePath -ne '/mcp' -or
@@ -24,6 +27,18 @@ $scopes = @(
 )
 if ($IncludeUserServiceBalances -or $IncludePolicyRoster) {
     $scopes += 'https://graph.microsoft.com/CopilotCostManagement-UserData.Read.All'
+}
+if ($IncludeReports) {
+    $scopes += 'https://graph.microsoft.com/CopilotCostManagement-Reports.Read.All'
+    if ($scopes -notcontains 'https://graph.microsoft.com/CopilotCostManagement-UserData.Read.All') {
+        $scopes += 'https://graph.microsoft.com/CopilotCostManagement-UserData.Read.All'
+    }
+}
+if ($IncludeCreditRequests -or $IncludeCreditRequestWrites) {
+    $scopes += 'https://graph.microsoft.com/CopilotCostManagement-CreditReq.Read.All'
+}
+if ($IncludeCreditRequestWrites) {
+    $scopes += 'https://graph.microsoft.com/CopilotCostManagement-CreditReq.ReadWrite.All'
 }
 if ($IncludePolicyRoster -or $IncludePolicyAssignments) {
     $scopes += 'https://graph.microsoft.com/CopilotCostManagement-Assignment.Read.All'
@@ -50,6 +65,9 @@ $query = ($parameters.GetEnumerator() | ForEach-Object {
     $_.Key + '=' + [uri]::EscapeDataString([string]$_.Value)
 }) -join '&'
 $stateFile = if ($IncludePolicyWrites -and $IncludeAssignmentWrites) { 'consent-writes-state.json' }
+    elseif ($IncludeCreditRequestWrites) { 'consent-credit-request-writes-state.json' }
+    elseif ($IncludeCreditRequests) { 'consent-credit-requests-state.json' }
+    elseif ($IncludeReports) { 'consent-reports-state.json' }
     elseif ($IncludePolicyWrites) { 'consent-policy-writes-state.json' }
     elseif ($IncludeAssignmentWrites) { 'consent-assignment-writes-state.json' }
     elseif ($IncludeUserProfiles) { 'consent-profiles-state.json' }
@@ -66,8 +84,8 @@ Save-ProjectState -Path (Join-Path $root ".azure\$stateFile") -State @{
 }
 "https://login.microsoftonline.com/$($identity.tenantId)/v2.0/adminconsent?$query"
 "Expected state: $state"
-$permissionKind = if ($IncludePolicyWrites -or $IncludeAssignmentWrites) { 'read and explicitly requested write' } else { 'read' }
+$permissionKind = if ($IncludePolicyWrites -or $IncludeAssignmentWrites -or $IncludeCreditRequestWrites) { 'read and explicitly requested write' } else { 'read' }
 "This only prints a URL. An authorized administrator must review and approve the $($scopes.Count) delegated $permissionKind permissions."
-if ($IncludePolicyWrites -or $IncludeAssignmentWrites) {
-    'Graph consent alone does not enable MCP writes or confirm a mutation. Policy creation additionally requires the Billing Administrator or Global Administrator directory role at runtime.'
+if ($IncludePolicyWrites -or $IncludeAssignmentWrites -or $IncludeCreditRequestWrites) {
+    'Graph consent alone does not enable MCP writes or confirm a mutation. Policy creation additionally requires the Billing Administrator or Global Administrator directory role at runtime. Credit request decisions require the Global, Billing or AI Administrator role.'
 }

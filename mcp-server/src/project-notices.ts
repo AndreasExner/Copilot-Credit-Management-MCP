@@ -3,13 +3,15 @@ export const projectNotices = {
     title: "Copilot Credit Management",
     body: `<p>An internal evaluation project connecting Copilot Cowork to a
 protected remote MCP server for Copilot credit balances and spending policies.</p>
-<p>Backend release 0.6.0 covers the 22 documented beta API operations and retains resumable
+<p>Backend release 0.7.0 covers the 36 documented beta API operations and retains resumable
 server-side policy user balance tables, policy-assigned groups,
-group user membership, targeted basic user profiles and per-user service balance data where authorized and
-enabled. Membership reads may lag recent directory changes; a group roster does
-not prove policy enforcement or policy-specific consumption. Reads are the default.
-Optional policy, service, alert and reference mutations require separate server
-authorization, delegated write consent and explicit change confirmation.
+group user membership and targeted basic user profiles. It adds usage reports,
+per-user usage detail and credit requests where authorized. Membership reads may lag recent directory changes; a group roster does
+not prove policy enforcement or policy-specific consumption. This feature-demo
+deployment enables all functions by default, including changes to policies,
+service settings, alerts, references and credit request decisions; an operator
+can switch writes and per-user usage detail off. Every change still requires
+delegated consent and explicit confirmation. Requests are rate limited.
 Users sign in with their own authorized account;
 there is no preset administrator account.</p>
 <p>This is a project-operated evaluation service, not a Microsoft-published
@@ -24,14 +26,18 @@ service. It is not a replacement for your organization's approved privacy policy
 <p>The MCP server validates the signed-in user's access token and processes
 delegated Graph tokens, policy/group/user object identifiers, returned display
 names and principal names (including targeted basic-profile reads), tenant/user
-service balances and spending-policy responses in memory
+service balances, usage records and per-user usage detail (including session
+identifiers and first/last activity times), credit requests with requester and
+decision identities, and spending-policy responses in memory
 to fulfill the requested read or explicitly confirmed change. Prepared changes
-can contain target identifiers, proposed policy/settings values and an ETag in
+can contain target identifiers, proposed policy/settings values, request
+decisions and ETags in
 bounded caller-isolated memory until consumed or expired; they are not durable
 audit records. Aggregate progress and a replayable last response
 are kept in bounded caller-isolated memory for up to 15 minutes. No caller
 assertions or Graph tokens are stored in that progress state. Restart invalidates
-continuations; multiple replicas are not supported for aggregation.
+continuations; multiple replicas are not supported for aggregation or rate limiting.
+Client network addresses are used transiently in memory for rate limiting.
 It does not maintain a database of those results.</p>
 <p>The application does not intentionally log bearer tokens, client secrets or
 customer Graph response bodies. Diagnostic events may contain error/status codes,
@@ -53,11 +59,15 @@ contract or a Microsoft product endorsement.</p>
 <p>Use only accounts and data you are authorized to access. Microsoft Graph
 permissions, billing roles, Conditional Access and your organization's policies
 continue to apply. Administrator consent does not override those requirements.</p>
-<p>Writes are disabled by default. Optional changes to policies, service settings,
-alerts and assignment/recipient references require separate server authorization,
-appropriate delegated consent and explicit confirmation of a single-use proposal.
-Confirmation does not enable missing or unauthorized tools. No credit purchases,
-currency pricing or directory membership changes are supported.
+<p>This feature demo enables all functions by default, including changes to
+policies, service settings, alerts, assignment/recipient references and credit
+request decisions. Every change requires appropriate delegated consent, the
+signed-in user's applicable role and explicit confirmation of a single-use
+proposal; confirmation does not enable unauthorized actions. Usage detail and
+credit requests describe individual people: use them only for a legitimate
+purpose and in line with your organization's privacy and works council rules.
+For anything beyond a demonstration, set writes and per-user usage detail off.
+No credit purchases, currency pricing or directory membership changes are supported.
 Verify returned data and its completeness before making financial
 or administrative decisions; missing quantities must not be assumed to be zero.</p>
 <p>No production uptime or financial-outcome guarantee is made by this

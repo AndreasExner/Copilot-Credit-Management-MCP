@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import base64
 import json
+import re
 import subprocess
 import tempfile
 import unittest
@@ -269,6 +270,8 @@ class PluginTests(unittest.TestCase):
         manifest["version"] = "0.5.1"
         files["manifest.json"] = json.dumps(manifest).encode()
         del files["skills/copilot-credit-management/references/write-workflows.md"]
+        del files["skills/copilot-credit-management/references/usage-reports.md"]
+        del files["skills/copilot-credit-management/references/credit-requests.md"]
         files["skills/copilot-credit-management/SKILL.md"] = (
             "---\nname: copilot-credit-management\n"
             "description: Historical read-only fixture.\n---\n"
@@ -290,7 +293,7 @@ class PluginTests(unittest.TestCase):
         self.mutated(files)
 
     def test_write_authorization_confirmation_and_outcome_guidance_required(self) -> None:
-        for instruction in (b"Read-only remains the default", b"explicitly confirm this exact proposal",
+        for instruction in (b"Prefer reads over changes", b"explicitly confirm this exact proposal",
                             b"expiring single-use proposal token", b"parent-policy ETag",
                             b"Read back", b"ambiguous network outcomes"):
             with self.subTest(instruction=instruction):
@@ -298,6 +301,46 @@ class PluginTests(unittest.TestCase):
                 name = "skills/copilot-credit-management/references/write-workflows.md"
                 files[name] = files[name].replace(instruction, b"removed-guidance")
                 self.mutated(files)
+
+    def test_missing_usage_and_credit_request_tools_rejected(self) -> None:
+        for tool in (
+            "list_usage_records", "get_usage_record", "list_funding_usage_records",
+            "get_user_usage_detail", "list_user_usage_services", "list_user_usage_sessions",
+            "list_credit_requests", "get_credit_request", "update_credit_request",
+            "batch_record_credit_request_decisions",
+        ):
+            with self.subTest(tool=tool):
+                files = self.files()
+                name = "skills/copilot-credit-management/SKILL.md"
+                files[name] = files[name].replace(tool.encode(), b"unsupported_070_tool")
+                self.mutated(files)
+
+    def test_missing_or_unlinked_070_references_rejected(self) -> None:
+        for reference in ("usage-reports.md", "credit-requests.md"):
+            with self.subTest(reference=reference, case="missing"):
+                files = self.files()
+                del files[f"skills/copilot-credit-management/references/{reference}"]
+                self.mutated(files)
+            with self.subTest(reference=reference, case="unlinked"):
+                files = self.files()
+                name = "skills/copilot-credit-management/SKILL.md"
+                files[name] = files[name].replace(f"references/{reference}".encode(), b"unlinked.md")
+                self.mutated(files)
+
+    def test_usage_and_credit_request_safety_guidance_required(self) -> None:
+        for reference, phrases in (
+            ("usage-reports.md", (b"exactly one completed UTC day", b"never show an unavailable quantity as zero",
+                                  b"UserData.Read.All", b"Reports.Read.All", b"usageDataUnavailable")),
+            ("credit-requests.md", (b"strong ETag", b"not atomic", b"does not assign credits",
+                                    b"CreditReq.ReadWrite.All")),
+        ):
+            for phrase in phrases:
+                with self.subTest(reference=reference, phrase=phrase):
+                    files = self.files()
+                    name = f"skills/copilot-credit-management/references/{reference}"
+                    files[name] = re.sub(re.escape(phrase), b"removed-guidance", files[name], flags=re.IGNORECASE)
+                    self.assertNotIn(phrase.lower(), files[name].lower())
+                    self.mutated(files)
 
     def test_packaged_aggregate_workflow_and_bounds(self) -> None:
         files = self.files()

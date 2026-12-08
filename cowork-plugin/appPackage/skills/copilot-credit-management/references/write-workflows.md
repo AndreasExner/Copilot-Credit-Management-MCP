@@ -1,9 +1,10 @@
 # Optional write workflows
 
-Read-only remains the default. Discover the actual tools and their schemas in
-this task; an older or read-only backend can omit every write tool. Do not
-bypass it using scripts, another connector, direct Graph calls or credentials.
-Installation and Graph consent do not enable missing tools or approve a change.
+Prefer reads over changes. Discover the actual tools and their schemas in
+this task; an older backend or one with writes switched off omits every write
+tool. Do not bypass it using scripts, another connector, direct Graph calls or
+credentials. Installation and Graph consent do not enable missing tools or
+approve a change.
 
 ## Prepare, confirm, execute, verify
 
@@ -63,7 +64,27 @@ an unlimited quantity is
 `{"@odata.type":"#microsoft.graph.unlimitedCostManagementQuantity","unit":"copilotCredit"}`.
 Never add value to an unlimited quantity or send nonfinite/negative limits.
 Policy updates accept a nonempty subset of displayName, periodLimit,
-perUserLimit and billingMethods only.
+perUserLimit and billingMethods, plus billingInstrument only in the case below.
+
+Optional `billingInstrument` names the Azure billing target of a pay-as-you-go
+policy: `billingSubscriptionId`, `billingResourceGroup` and `billingRegion`, all
+required and non-null if the object is supplied. It applies only when
+`billingMethods` includes `payAsYouGo`. Never send the computed
+`billingResourceId` or `provisioningStatus`. On update it is required only when
+`billingMethods` changes from a value without `payAsYouGo` to one that includes
+it; instrument-only updates and replacing an existing instrument are not
+allowed. The service creates the Power Platform account; read `provisioningStatus`
+afterwards (its absence is not success) and tell the user that charges arise in
+that Azure subscription. Updates are refused while a policy is provisioning or
+failed (`policyNotEditableWhilePending`).
+
+A selected-groups policy may carry its initial `assignedGroups` in the create
+body using the discovered schema; this also needs the assignment write consent.
+The public documentation names this option but does not specify its body format,
+so it is untested against Graph: if it is rejected, create the policy without
+groups and use the separate group operation. Omitting them creates a disabled
+policy without an audience. Prefer the separate
+group operations when the user wants to confirm each audience change.
 
 Audience type is immutable after creation. Status/audit fields are managed by
 Graph; there is no policy enable/disable tool. New policies are disabled; group
@@ -102,13 +123,21 @@ rejected. Recipient operations change references, never users. Deleting alert
 configuration retains recipient references; disclose that consequence and read
 the recipients separately when verifying.
 
+## Credit request decisions
+
+`update_credit_request` and `batch_record_credit_request_decisions` use this same
+pipeline but a strong ETag per request, not the parent-policy ETag. Follow
+[credit requests](credit-requests.md) for reading, per-item results of a
+non-atomic batch and the rule that approval does not itself assign credits.
+
 ## Permissions
 
 Policy/settings/alert/recipient changes use delegated
 CopilotCostManagement-Policy.ReadWrite.All; assigned-group reference changes use
-CopilotCostManagement-Assignment.ReadWrite.All. Appropriate runtime roles,
+CopilotCostManagement-Assignment.ReadWrite.All; credit request decisions use
+CopilotCostManagement-CreditReq.ReadWrite.All. Appropriate runtime roles,
 server-side write authorization and explicit proposal confirmation are separate
-requirements. Existing read consent need not include either write scope.
+requirements. Existing read consent need not include any write scope.
 The API is beta and not supported for production.
 
 ## Public reference

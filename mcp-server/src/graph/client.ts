@@ -6,8 +6,8 @@ import { ServiceError } from "../errors.js";
 import { RequestQueue } from "./request-queue.js";
 import {
   policyQuerySchema, serviceBalanceQuerySchema, selectQuerySchema, userBalanceQuerySchema,
-  queryUrl, resourceId, writeSchemas,
-  type PolicyQuery, type ServiceBalanceQuery, type SelectQuery, type UserBalanceQuery,
+  creditRequestQuerySchema, queryUrl, resourceId, writeSchemas,
+  type CreditRequestQuery, type PolicyQuery, type ServiceBalanceQuery, type SelectQuery, type UserBalanceQuery,
   type WriteOperation, type WriteParameters,
 } from "./contracts.js";
 
@@ -102,6 +102,26 @@ export function policyUrl(policyId: string): string {
   return `${graphBaseUrl}/spendingPolicies/${encodeURIComponent(resourceId.parse(policyId))}`;
 }
 
+export function creditRequestUrl(requestId: string): string {
+  return `${graphBaseUrl}/creditRequests/${encodeURIComponent(resourceId.parse(requestId))}`;
+}
+
+export function creditRequestsPageUrl(nextLink?: string, query: CreditRequestQuery = {}): string {
+  const url = readPageUrl("/beta/copilot/costManagement/creditRequests", nextLink, false);
+  if (nextLink) {
+    if (Object.values(query).some((value) => value !== undefined)) {
+      throw new ServiceError("invalid_query", "Do not combine nextLink with initial query options.", 400);
+    }
+    return url;
+  }
+  const { state, serviceId, ...options } = creditRequestQuerySchema.parse(query);
+  const filter = [
+    state ? `state eq '${state}'` : undefined,
+    serviceId ? `serviceId eq '${serviceId}'` : undefined,
+  ].filter((clause) => clause !== undefined).join(" and ");
+  return queryUrl(url, { ...options, ...(filter ? { filter } : {}) });
+}
+
 function userBalanceUrl(userId: string): string {
   if (!objectGuid.test(userId)) throw new ServiceError("invalid_user_id", "An Entra user object GUID is required.", 400);
   return `${graphBaseUrl}/userBalances/${userId}`;
@@ -147,6 +167,30 @@ function graphInnerError(data: unknown): Record<string, unknown> | undefined {
     return Object.keys(result).length ? result : undefined;
   }
   return diagnostics(inner);
+}
+
+function failureMessage(status: number, code: string, method: string): string {
+  if (status === 412) {
+    return "The ETag is stale (HTTP 412). Read fresh state and prepare and explicitly confirm a new mutation; do not retry blindly.";
+  }
+  if (status === 428) {
+    return "Graph requires an If-Match precondition (HTTP 428 preconditionRequired). Read the resource and prepare a new mutation with its current ETag.";
+  }
+  if (status === 409 || /^invalid(?:State)?Transition$/i.test(code)) {
+    return "The resource state does not allow this change (HTTP 409 / invalidTransition). For credit requests only pending can move to approved or rejected; read the current state first and do not retry blindly.";
+  }
+  if (status === 404 && code === "usageDataUnavailable") {
+    return "No usage is represented for this key and period (usageDataUnavailable). This is not proof of zero consumption or of whether the user, group or service exists.";
+  }
+  if (status === 503 && code === "sourceUnavailable") {
+    return "The usage source failed (sourceUnavailable). Do not treat this as zero consumption; retry later.";
+  }
+  if (status === 503 && code === "serviceNotAvailable") {
+    return method === "GET"
+      ? "The Copilot cost-management service is temporarily unavailable (serviceNotAvailable). The data was not read; retry later."
+      : "The Copilot cost-management service is temporarily unavailable (serviceNotAvailable). Read current state before preparing another mutation; do not retry blindly.";
+  }
+  return `Microsoft Graph returned HTTP ${status}. Check permission, consent, user role and endpoint availability.`;
 }
 
 function responseEtag(response: Response, data: unknown): { etag?: string } {
@@ -237,18 +281,44 @@ export class GraphClient {
       selectQuerySchema.parse(query)), "CopilotCostManagement-UserData.Read.All");
   }
 
+  listCreditRequests(actor: Actor, query: CreditRequestQuery = {}, nextLink?: string) {
+    return this.get(actor, creditRequestsPageUrl(nextLink, query), "CopilotCostManagement-CreditReq.Read.All");
+  }
+
+  getCreditRequest(actor: Actor, requestId: string, query: Pick<CreditRequestQuery, "select"> = {}) {
+    return this.get(actor, queryUrl(creditRequestUrl(requestId), creditRequestQuerySchema.pick({ select: true }).parse(query)),
+      "CopilotCostManagement-CreditReq.Read.All");
+  }
+
   async write<O extends WriteOperation>(actor: Actor, operation: O, input: WriteParameters<O>): Promise<GraphResult> {
     if (this.config.enableCostManagementWrites !== true) {
       throw new ServiceError("writes_disabled", "Cost management writes are disabled by server configuration.", 403);
     }
     const parameters = writeSchemas[operation].parse(input);
+    const creditScope = "CopilotCostManagement-CreditReq.ReadWrite.All";
+    if (operation === "update_credit_request" && "requestId" in parameters && "state" in parameters) {
+      return this.request(actor, creditRequestUrl(parameters.requestId), creditScope, "PATCH",
+        { state: parameters.state }, parameters.etag);
+    }
+    if (operation === "batch_record_credit_request_decisions" && "requests" in parameters) {
+      // Per-item results are returned to the caller; a partial failure is never retried automatically.
+      return this.request(actor, `${graphBaseUrl}/creditRequests/batchRecordDecisions`, creditScope, "POST",
+        { requests: parameters.requests });
+    }
     const parent = "policyId" in parameters ? policyUrl(parameters.policyId) : `${graphBaseUrl}/spendingPolicies`;
     let uri = parent;
     let method: "POST" | "PATCH" | "DELETE";
     let body: unknown = "body" in parameters ? parameters.body : undefined;
     let assignment = false;
+    let scopes = ["CopilotCostManagement-Policy.ReadWrite.All"];
     switch (operation) {
-      case "create_spending_policy": method = "POST"; break;
+      case "create_spending_policy":
+        method = "POST";
+        if (body && typeof body === "object" && "assignedGroups" in body && Array.isArray(body.assignedGroups) &&
+          body.assignedGroups.length > 0) {
+          scopes = [...scopes, "CopilotCostManagement-Assignment.ReadWrite.All"];
+        }
+        break;
       case "update_spending_policy": method = "PATCH"; break;
       case "delete_spending_policy": method = "DELETE"; break;
       case "add_policy_assigned_group":
@@ -279,7 +349,8 @@ export class GraphClient {
       default: throw new ServiceError("invalid_operation", "Unsupported cost management write.", 400);
     }
     const scope = assignment ? "CopilotCostManagement-Assignment.ReadWrite.All" : "CopilotCostManagement-Policy.ReadWrite.All";
-    const result = await this.request(actor, uri, scope, method, body, "etag" in parameters ? parameters.etag : undefined);
+    const result = await this.request(actor, uri, assignment ? [scope] : scopes, method, body,
+      "etag" in parameters ? parameters.etag : undefined);
     // A successful write must never be repeated because a subsequent ETag refresh failed.
     if (!result.etag && "policyId" in parameters && operation !== "delete_spending_policy") {
       try {
@@ -294,16 +365,17 @@ export class GraphClient {
     return result;
   }
 
-  private async request(actor: Actor, uri: string, scope: string, method: "GET" | "POST" | "PATCH" | "DELETE",
+  private async request(actor: Actor, uri: string, scope: string | string[], method: "GET" | "POST" | "PATCH" | "DELETE",
     body?: unknown, etag?: string, consistencyLevel?: "eventual", overallDeadline?: number): Promise<GraphResult> {
     const deadline = Math.min(Date.now() + this.config.graphTimeoutMs, overallDeadline ?? Infinity);
     if (deadline <= Date.now()) {
       throw new ServiceError("graph_timeout", "The Graph request has no remaining time budget.", 504);
     }
     const signal = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
+    const scopes = (Array.isArray(scope) ? scope : [scope]).map((item) => `https://graph.microsoft.com/${item}`);
     return this.queue.run(async () => {
       try {
-        const token = await this.getToken(actor, [`https://graph.microsoft.com/${scope}`], signal);
+        const token = await this.getToken(actor, scopes, signal);
         if (signal.aborted) {
           throw new ServiceError("graph_timeout", "Graph authentication exceeded the request time budget.", 504);
         }
@@ -328,9 +400,7 @@ export class GraphClient {
           }
           throw new ServiceError(
             graphErrorCode(data),
-            response.status === 412
-              ? "The parent-policy ETag is stale (HTTP 412). Read fresh policy state and prepare and explicitly confirm a new mutation; do not retry blindly."
-              : `Microsoft Graph returned HTTP ${response.status}. Check permission, consent, user role and endpoint availability.`,
+            failureMessage(response.status, graphErrorCode(data), method),
             response.status,
             retryAfter,
             requestId,

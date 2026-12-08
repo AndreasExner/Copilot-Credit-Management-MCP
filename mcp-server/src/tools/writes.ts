@@ -3,7 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { Actor } from "../auth/validate-token.js";
 import type { GraphClient } from "../graph/client.js";
-import { writeOperationSchema, writeSchemas, type WriteOperation, type WriteParameters } from "../graph/contracts.js";
+import { includesPayAsYouGo, writeOperationSchema, writeSchemas, type WriteOperation, type WriteParameters } from "../graph/contracts.js";
 import { safeError, ServiceError } from "../errors.js";
 
 function canonical(value: unknown): string {
@@ -55,8 +55,8 @@ export class WriteConfirmations {
 }
 
 const consequences: Record<WriteOperation, string> = {
-  create_spending_policy: "Creates a disabled policy. Billing Administrator or Global Administrator is required. Link groups separately for selected-groups policies; observe provisioning.",
-  update_spending_policy: "Changes limits or billing methods. Zero is a finite zero-credit cap, not unlimited. Audience and status cannot be changed.",
+  create_spending_policy: "Creates a disabled policy. Billing Administrator or Global Administrator is required. Link groups separately for selected-groups policies (or inline assignedGroups, which also needs the Assignment write scope); observe provisioning.",
+  update_spending_policy: "Changes limits or billing methods. Zero is a finite zero-credit cap, not unlimited. Audience and status cannot be changed. billingInstrument is accepted only when billingMethods changes from non-pay-as-you-go to include payAsYouGo.",
   delete_spending_policy: "Deletes the spending policy and its accounting context; recreating it creates a new ID and resets consumption accounting.",
   add_policy_assigned_group: "Links an existing group to this selected-groups policy only; does not change directory group membership.",
   remove_policy_assigned_group: "Removes only this policy-group reference. The last assigned group cannot be removed.",
@@ -66,7 +66,64 @@ const consequences: Record<WriteOperation, string> = {
   delete_policy_alert_settings: "Removes alert configuration and turns notifications off, but retains recipient references.",
   add_policy_alert_recipient: "Adds a tenant user reference as an alert recipient; does not change user data or credit limits.",
   remove_policy_alert_recipient: "Removes only the recipient reference, never the user. The last recipient cannot be removed while alerting is enabled.",
+  update_credit_request: "Records one decision on a credit request (pending to approved or rejected only). An approval does not by itself grant credits; the service manages any allocation. The decision resets the request's expiration to 90 days and cannot be reverted through this API.",
+  batch_record_credit_request_decisions: "Records up to 100 independent credit-request decisions in one call. NOT atomic: some items can succeed while others fail, and every item status is returned. An approval does not by itself grant credits. No automatic retry; after a partial result list the requests again for fresh ETags and send only the decisions still wanted.",
 };
+
+function previewWarnings(operation: WriteOperation, parameters: unknown): string[] {
+  const warnings: string[] = [];
+  const body = (parameters && typeof parameters === "object" && "body" in parameters ? parameters.body : undefined) as
+    Record<string, unknown> | undefined;
+  if (operation === "create_spending_policy" && body) {
+    const payg = includesPayAsYouGo(typeof body.billingMethods === "string" ? body.billingMethods : undefined);
+    if (body.billingInstrument !== undefined && !payg) {
+      warnings.push("billingInstrument is applied only when billingMethods includes payAsYouGo; otherwise the coordinates are ignored.");
+    }
+    if (payg && body.billingInstrument === undefined) {
+      warnings.push("payAsYouGo without billingInstrument supplies no explicit Azure billing target.");
+    }
+    if (body.billingInstrument !== undefined) {
+      warnings.push("Preview feature: billingInstrument provisioning is asynchronous; read billingInstrument/provisioningStatus afterwards. Status and provisioning are separate lifecycles.");
+    }
+    if (Array.isArray(body.assignedGroups)) {
+      warnings.push("Inline assignedGroups need both CopilotCostManagement-Policy.ReadWrite.All and CopilotCostManagement-Assignment.ReadWrite.All. Learn does not document the inline body format; if Graph rejects it, create without assignedGroups and use add_policy_assigned_group.");
+    }
+  }
+  if (operation === "update_spending_policy" && body?.billingInstrument !== undefined) {
+    warnings.push("Preview feature: billingInstrument is only valid when stored funding changes from non-pay-as-you-go to include payAsYouGo; Graph does not support replacing an existing instrument. Read billingInstrument/provisioningStatus afterwards.");
+  }
+  return warnings;
+}
+
+const batchResponseSchema = z.object({
+  succeededCount: z.number().int().nonnegative(),
+  failedCount: z.number().int().nonnegative(),
+  responses: z.array(z.object({ requestId: z.string(), status: z.string() }).passthrough()),
+}).passthrough();
+
+// A 200 batch response can still contain failed items, so each outcome is surfaced explicitly.
+function batchOutcome(requested: unknown, data: unknown) {
+  const parsed = batchResponseSchema.safeParse(data);
+  if (!parsed.success) {
+    return { status: "unrecognized_response", message: "Graph returned an unexpected batch response; read every credit request again before another decision." };
+  }
+  const requestedIds = Array.isArray(requested) ? requested.map((item: { requestId: string }) => item.requestId) : [];
+  const reported = new Set(parsed.data.responses.map((item) => item.requestId));
+  const unreportedRequestIds = requestedIds.filter((id) => !reported.has(id));
+  const allSucceeded = parsed.data.failedCount === 0 && unreportedRequestIds.length === 0 &&
+    parsed.data.responses.length === requestedIds.length && parsed.data.responses.every((item) => item.status === "succeeded");
+  return {
+    status: allSucceeded ? "all_succeeded" : "partial_or_failed",
+    succeededCount: parsed.data.succeededCount,
+    failedCount: parsed.data.failedCount,
+    items: parsed.data.responses,
+    unreportedRequestIds,
+    retry: "none",
+    ...(allSucceeded ? {} : {
+      nextStep: "Not atomic: succeeded items stay applied. List the affected credit requests again for current ETags and prepare a new batch with only the decisions still wanted.",
+    }),
+  };
+}
 
 export interface WriteOptions {
   enabled: boolean;
@@ -92,15 +149,21 @@ export function registerCostManagementWrites(server: McpServer, actor: Actor, gr
       authorize();
       const preview = { ...options.confirmations.prepare(actor, operation, parameters),
         consequences: consequences[operation], requiresExplicitConfirmation: true };
-      return { content: [{ type: "text", text: JSON.stringify(preview) }], structuredContent: preview };
+      const warnings = previewWarnings(operation, preview.parameters);
+      const output = warnings.length ? { ...preview, warnings } : preview;
+      return { content: [{ type: "text", text: JSON.stringify(output) }], structuredContent: output };
     } catch (error) {
       return { isError: true, content: [{ type: "text", text: JSON.stringify(safeError(error).toJSON()) }] };
     }
   });
+  const creditOperations: WriteOperation[] = ["update_credit_request", "batch_record_credit_request_decisions"];
   for (const operation of Object.keys(writeSchemas) as WriteOperation[]) {
     const schema = writeSchemas[operation];
+    const credit = creditOperations.includes(operation);
     server.registerTool(operation, {
-      description: `${consequences[operation]} Requires ENABLE_COST_MANAGEMENT_WRITES=true, delegated Graph write consent, and explicit user approval of a prepared operation. Supply the exact preview parameters and single-use confirmation token. All existing-resource operations use the parent-policy ETag in If-Match; on 412 read fresh state and prepare/confirm again. No automatic write retries.`,
+      description: `${consequences[operation]} Requires ENABLE_COST_MANAGEMENT_WRITES=true, delegated Graph write consent, and explicit user approval of a prepared operation. Supply the exact preview parameters and single-use confirmation token. ${credit
+        ? "Credit-request decisions use the strong quoted ETag from get_credit_request or list_credit_requests (@odata.etag); weak W/ and * are rejected; on 412 read fresh state and prepare/confirm again."
+        : "All existing-resource operations use the parent-policy ETag in If-Match; on 412 read fresh state and prepare/confirm again."} No automatic write retries.`,
       inputSchema: {
         ...schema.shape,
         confirmationToken: z.string().min(40).max(100),
@@ -108,8 +171,8 @@ export function registerCostManagementWrites(server: McpServer, actor: Actor, gr
       },
       annotations: {
         readOnlyHint: false,
-        destructiveHint: operation !== "create_spending_policy" && operation !== "create_policy_service_setting" &&
-          operation !== "add_policy_assigned_group" && operation !== "add_policy_alert_recipient",
+        destructiveHint: credit || (operation !== "create_spending_policy" && operation !== "create_policy_service_setting" &&
+          operation !== "add_policy_assigned_group" && operation !== "add_policy_alert_recipient"),
         idempotentHint: false,
         openWorldHint: true,
       },
@@ -119,8 +182,11 @@ export function registerCostManagementWrites(server: McpServer, actor: Actor, gr
         const { confirmationToken, confirmed, ...parameters } = input;
         const parsed = schema.parse(parameters);
         options.confirmations.consume(actor, operation, parsed, z.string().parse(confirmationToken), confirmed === true);
-        const output = await graph.write(actor, operation, parsed as WriteParameters<typeof operation>);
-        return { content: [{ type: "text" as const, text: JSON.stringify(output) }], structuredContent: { ...output } };
+        const result = await graph.write(actor, operation, parsed as WriteParameters<typeof operation>);
+        const output = operation === "batch_record_credit_request_decisions"
+          ? { ...result, batchOutcome: batchOutcome((parsed as { requests?: unknown }).requests, result.data) }
+          : { ...result };
+        return { content: [{ type: "text" as const, text: JSON.stringify(output) }], structuredContent: output };
       } catch (error) {
         return { isError: true, content: [{ type: "text" as const, text: JSON.stringify(safeError(error).toJSON()) }] };
       }

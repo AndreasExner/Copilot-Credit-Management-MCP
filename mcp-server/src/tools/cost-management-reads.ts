@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { Actor } from "../auth/validate-token.js";
 import type { GraphClient, GraphResult } from "../graph/client.js";
-import { resourceId, selectQuerySchema, userBalanceQuerySchema } from "../graph/contracts.js";
+import { creditRequestQuerySchema, creditRequestSelectSchema, resourceId, selectQuerySchema, userBalanceQuerySchema } from "../graph/contracts.js";
 import { safeError } from "../errors.js";
 
 const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
@@ -50,4 +50,12 @@ export function registerCostManagementReads(server: McpServer, actor: Actor, gra
     inputSchema: { userId, serviceId: resourceId, ...selectQuerySchema.shape }, annotations,
   }, ({ userId, serviceId, ...query }) =>
     result(() => graph.getUserServiceBalance(actor, userId ?? actor.objectId, serviceId, query)));
+  server.registerTool("list_credit_requests", {
+    description: "Read one page of credit requests, newest first (fixed order, no $orderby). Optional unqualified state 'pending' and serviceId filters, documented select, top 1-200 (default 50) and count (audit-only requests are excluded). Each item carries its strong @odata.etag for update_credit_request. Requires CopilotCostManagement-CreditReq.Read.All and an administrator or reader role. Follow nextLink unchanged; do not combine it with query options. 503 serviceNotAvailable is not an empty list.",
+    inputSchema: { ...creditRequestQuerySchema.shape, nextLink }, annotations,
+  }, ({ nextLink, ...query }) => result(() => graph.listCreditRequests(actor, query, nextLink)));
+  server.registerTool("get_credit_request", {
+    description: "Read one credit request by ID, including audit-only requests. Returns the current strong ETag in the etag field (ETag header) and @odata.etag; use it unchanged for update_credit_request or batch_record_credit_request_decisions. Requires CopilotCostManagement-CreditReq.Read.All.",
+    inputSchema: { requestId: resourceId, select: creditRequestSelectSchema }, annotations,
+  }, ({ requestId, ...query }) => result(() => graph.getCreditRequest(actor, requestId, query)));
 }

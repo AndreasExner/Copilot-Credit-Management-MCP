@@ -14,6 +14,18 @@
 > These APIs are not supported for production applications. See
 > [Microsoft Graph's beta support policy](https://learn.microsoft.com/en-us/graph/versioning-and-support).
 
+> [!WARNING]
+> **FEATURE-DEMO DEFAULTS - EVERYTHING IS ENABLED.**
+> Version 0.7.0 registers every function by default, including changes to
+> spending policies, service settings, alerts, group/recipient references and
+> credit request decisions (`ENABLE_COST_MANAGEMENT_WRITES=true`) as well as
+> per-user usage detail and session reads (`ENABLE_USAGE_DETAIL_READS=true`).
+> These expose and can alter business-relevant and personal data. Each change
+> still needs delegated Graph consent, the signed-in user's role and explicit
+> confirmation, but for anything beyond a demonstration set both flags to
+> `false` (Bicep parameters `enableCostManagementWrites` and
+> `enableUsageDetailReads`) and review privacy and works council requirements.
+
 Azure-hosted, single-tenant Streamable HTTP MCP server for the delegated
 Microsoft Graph Copilot cost management API. No runtime user account is fixed
 in the server or deployment package.
@@ -25,7 +37,19 @@ service. Configure your own authorized single-tenant deployment. Actual tenant,
 subscription, application and resource identifiers belong only in ignored local
 state; the source manifest contains explicit configuration markers.
 
-Version 0.6.0 extends the public API coverage while retaining the original
+Version 0.7.0 covers all 36
+operations of the public API and adds per-client rate limiting. The existing
+evaluation backend was updated to 0.7.0 on 2026-12-08 (healthy revision, 36
+tools registered, exact controls otherwise unchanged, rate limit verified live
+from a fixed egress address: 429 from request 121 at the default of 120 per
+minute). This is a deployment verification only: signed-in Cowork/Graph
+acceptance of the new operations, administrator consent for the Reports and
+credit request scopes, and a CodeQL re-scan after the push are still pending.
+Release publication is separate. The 0.6.0
+text below is historical evidence for the 22-operation level and its acceptance,
+not acceptance of the new operations.
+
+Version 0.6.0 extended the public API coverage while retaining the original
 seven tools listed below. The existing evaluation backend was updated on
 2026-10-21; optional writes were subsequently enabled with explicit user approval.
 Public release publication is separate.
@@ -195,7 +219,8 @@ The user reports a successful **Cowork -> MCP -> OBO -> Graph** read on
 did not independently observe the response or verify both tools.
 
 The [public Cost Management API overview](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/api/admin-settings/cost-management/overview)
-now documents 22 operations. It supersedes the old private early-access inventory;
+documented 22 operations when 0.6.0 was built and now documents 36 (usage
+reports and credit requests were added). It supersedes the old private early-access inventory;
 that ignored historical document is not redistributed or used as the current
 contract. The initial audit found all seven existing tools represented in the
 Skill, but only four of the 22 API operations implemented directly. Directory
@@ -312,50 +337,77 @@ app/OAuth IDs or apply a speculative version workaround.
 All paths below are relative to `/beta/copilot/costManagement`. GET-$ref
 representations of group/recipient lists are variants, not extra operations.
 
-| Resource | Read operations | Optional mutations |
+| Resource | Read operations | Mutations |
 | --- | --- | --- |
 | Tenant credits | GET getTenantCreditBalance | None |
-| Policies | List; get by opaque policy ID | Create; update; delete |
+| Policies | List; get by opaque policy ID | Create (optional billingInstrument and initial groups); update; delete |
 | Selected-groups audience | List assignedGroups, optionally references | Add/remove group reference |
 | Service settings | List; get by service ID | Add setting; update state |
 | Email threshold settings | Get | Upsert/update; delete configuration |
 | Email recipients | List, optionally references | Add/remove user reference |
 | User balance | Get by user GUID, optionally expand serviceBalances | None |
 | User service balances | List; get by case-sensitive service ID | None |
-| **Total** | **11 reads** | **11 mutations** |
+| Usage records | List and get for user, group and service (one completed UTC day); funding records (one UTC month) | None |
+| Per-user usage detail | Detail, per-service and per-session reads (window up to 24 hours) | None |
+| Credit requests | List; get (strong ETag) | Update one request; batch decisions (1-100, not atomic) |
+| **Total** | **23 reads** | **13 mutations** (36 operations) |
 
 Existing directory/profile/aggregate helpers remain available in addition.
-The default inventory is 14 read tools; an explicitly write-enabled backend
-adds eleven mutation tools and one preparation tool, for 26 tools total.
+Tool inventory: all functions on (the feature-demo default) = 22 read tools,
+the preparation tool and 13 mutation tools, 36 tools. Usage reports use six
+consolidated tools: `list_usage_records` and `get_usage_record` (dimension
+user, group or service), `list_funding_usage_records`, `get_user_usage_detail`,
+`list_user_usage_services` and `list_user_usage_sessions`. Credit requests use
+`list_credit_requests`, `get_credit_request`, `update_credit_request` and
+`batch_record_credit_request_decisions`. With `ENABLE_USAGE_DETAIL_READS=false`
+the three per-user detail tools disappear (19 read tools); with
+`ENABLE_COST_MANAGEMENT_WRITES=false` the preparation and all mutation tools disappear.
 Queries use operation-specific schemas: policy and service-balance filter
 dialects differ. Supported initial select/top/count/orderby/filter options are
 not added to a continuation; follow the entire returned nextLink unchanged,
 including `$top`. The documented tenant-balance path has no function parentheses.
+Usage reports take required time selectors that the service does not adjust:
+exactly one completed UTC day, one UTC month for funding, and a window of at
+most 24 hours (not crossing a UTC month boundary) for detail. The tools validate
+these before calling Graph. A 404 `usageDataUnavailable` is neither zero consumption
+nor proof that a user does not exist, and 503 is never zero.
 
 All existing-policy and child/reference mutations require the current
 parent-policy ETag in `If-Match`. Each change advances that ETag. A 412 conflict
 requires re-reading state and a newly confirmed proposal, never wildcard
-preconditions or silent replay. Mutation transport failures can have an unknown
+preconditions or silent replay. Credit requests use their own strong ETag
+(weak ETags and `*` are rejected). Mutation transport failures can have an unknown
 outcome; inspect authorized read-back before a newly approved attempt.
 
-Writes remain disabled by default and need separate server authorization,
-appropriate delegated Graph consent and a caller-bound expiring single-use
+In this feature-demo configuration writes are **enabled by default** but still
+need appropriate delegated Graph consent and a caller-bound expiring single-use
 proposal confirmed for the exact action, target, values and ETag. Importing
 the plugin, broad consent or a previous confirmation is not enough. The
 [packaged write workflow](cowork-plugin/appPackage/skills/copilot-credit-management/references/write-workflows.md)
-defines preparation, confirmation, execution and read-back sequences.
+defines preparation, confirmation, execution and read-back sequences, and the
+[usage report](cowork-plugin/appPackage/skills/copilot-credit-management/references/usage-reports.md)
+and [credit request](cowork-plugin/appPackage/skills/copilot-credit-management/references/credit-requests.md)
+workflows describe the new areas.
 
-The server defaults to `ENABLE_COST_MANAGEMENT_WRITES=false`; only the exact
-value `true` opts into registering the preparation tool and eleven mutations.
+The runtime flags `ENABLE_COST_MANAGEMENT_WRITES` and `ENABLE_USAGE_DETAIL_READS`
+default to `true`; only the exact value `false` switches a function family off.
 Existing delegated `Mcp.Read` remains the transport admission scope; it is not
-Graph write consent and there is no new `Mcp.Write` scope. When opted in, allowed
+Graph write consent and there is no `Mcp.Write` scope. With writes on, allowed
 connector clients and authorized signed-in users can request proposals, but
 each mutation still needs its own delegated Graph write authorization and
-confirmation token. Review that expanded authority before changing the flag.
-Both infrastructure entrypoints expose `enableCostManagementWrites` with a
-`false` default and forward it to the runtime flag. Opt in with the boolean
-parameter only for an explicitly approved deployment; do not rely on a manual
+confirmation token. Review that authority before leaving the demo defaults.
+Both infrastructure entrypoints expose `enableCostManagementWrites` and
+`enableUsageDetailReads` with a `true` default and forward them to the runtime
+flags. Pass `false` for a restricted deployment; do not rely on a manual
 environment edit that a later infrastructure rollout could overwrite.
+
+Requests to `/mcp` are rate limited in two stages: per client IP before
+authentication (default 120 per minute, `MCP_RATE_LIMIT_IP_PER_MINUTE`) and per
+authenticated caller (default 120 per minute, `MCP_RATE_LIMIT_ACTOR_PER_MINUTE`).
+Excess requests get HTTP 429 with `Retry-After`. The proxy depth for the client
+address is `TRUST_PROXY_HOPS` (default 1, the Azure Container Apps ingress). Limits
+are kept in memory per replica; a scaled-out deployment would need a shared store.
+Health endpoints and the notice pages are not limited.
 
 `prepare_cost_management_write({operation, parameters})` returns a preview,
 consequences, confirmationToken and expiresAt. After the human confirms that
@@ -379,13 +431,22 @@ pwsh -NoProfile -File .\scripts\New-GraphConsentUrl.ps1 -McpPublicUrl $approvedM
 # Request only the explicitly needed write family, or both flags if approved:
 pwsh -NoProfile -File .\scripts\New-GraphConsentUrl.ps1 -McpPublicUrl $approvedMcpUrl -IncludePolicyWrites
 pwsh -NoProfile -File .\scripts\New-GraphConsentUrl.ps1 -McpPublicUrl $approvedMcpUrl -IncludeAssignmentWrites
+# Usage reports (service/funding plus user/group/detail), credit request reads and decisions:
+pwsh -NoProfile -File .\scripts\New-GraphConsentUrl.ps1 -McpPublicUrl $approvedMcpUrl -IncludeReports
+pwsh -NoProfile -File .\scripts\New-GraphConsentUrl.ps1 -McpPublicUrl $approvedMcpUrl -IncludeCreditRequests
+pwsh -NoProfile -File .\scripts\New-GraphConsentUrl.ps1 -McpPublicUrl $approvedMcpUrl -IncludeCreditRequestWrites
 ```
 
 The existing two default read scopes are unchanged. Policy/service/alert/
 recipient writes use `CopilotCostManagement-Policy.ReadWrite.All`; audience
-references use `CopilotCostManagement-Assignment.ReadWrite.All`. Read consent
+references use `CopilotCostManagement-Assignment.ReadWrite.All`. Service and
+funding usage reports use `CopilotCostManagement-Reports.Read.All` (the reports
+switch also requests `…UserData.Read.All` for user, group and detail reports),
+credit request reads use `…CreditReq.Read.All` and decisions use
+`…CreditReq.ReadWrite.All`. Read consent
 and state files remain separate. Policy creation additionally requires the
-signed-in user's Billing Administrator or Global Administrator role.
+signed-in user's Billing Administrator or Global Administrator role; credit
+request decisions require the Global, Billing or AI Administrator role.
 
 Limits use concrete limited/unlimited credit quantities; zero is not unlimited.
 Audience is immutable, status/audit fields are server-managed and services are
@@ -401,7 +462,7 @@ evaluation, freshness, access decisions and unevaluatedServices rather than
 turning unavailable data into zero. All operations remain beta, not production
 supported. Local API parity does not imply live mutation or write acceptance.
 
-Local 0.6.0 verification: all 295 backend tests and 31 package tests pass,
+Historical local 0.6.0 verification: all 295 backend tests and 31 package tests pass,
 along with TypeScript typecheck/build, offline setup tests and diff checks.
 The neutral six-file template passes manifest 1.29/archive validation and is
 explicitly not import-ready until locally configured. Tests cover all API

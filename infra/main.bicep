@@ -8,8 +8,10 @@ param operatorObjectId string
 param backendImage string = ''
 param apiClientId string = ''
 param connectorClientId string = ''
-@description('Explicitly expose confirmed write tools; delegated Graph write consent is still required.')
-param enableCostManagementWrites bool = false
+@description('Feature-demo default: expose confirmed write tools. Set false for read-only operation; delegated Graph write consent is still required.')
+param enableCostManagementWrites bool = true
+@description('Feature-demo default: expose per-user usage detail and session reads (personal activity data). Set false to hide them.')
+param enableUsageDetailReads bool = true
 @allowed(['certificate', 'managed-identity'])
 param oboAuthMode string = 'certificate'
 param signingKeyId string = ''
@@ -40,6 +42,7 @@ module resources './modules/resources.bicep' = {
     apiClientId: apiClientId
     connectorClientId: connectorClientId
     enableCostManagementWrites: enableCostManagementWrites
+    enableUsageDetailReads: enableUsageDetailReads
     oboAuthMode: oboAuthMode
     signingKeyId: signingKeyId
     certificateThumbprint: certificateThumbprint

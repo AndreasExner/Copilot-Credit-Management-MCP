@@ -54,6 +54,9 @@ def validate(package: Path, schema_path: Path, tenant: str, mcp_url: str, refere
                 "Invalid package version.")
         if tuple(map(int, version.split("."))) >= (0, 6, 0):
             expected_files.add("skills/copilot-credit-management/references/write-workflows.md")
+        if tuple(map(int, version.split("."))) >= (0, 7, 0):
+            expected_files.add("skills/copilot-credit-management/references/usage-reports.md")
+            expected_files.add("skills/copilot-credit-management/references/credit-requests.md")
         require(set(names) == expected_files, "Archive must contain exactly the allowlisted plugin files at the root.")
         for name in names:
             path = PurePosixPath(name)
@@ -160,10 +163,29 @@ def validate(package: Path, schema_path: Path, tenant: str, mcp_url: str, refere
         ])
         require("references/write-workflows.md" in skill, "The skill must reference its packaged write workflow.")
         writes = payloads["skills/copilot-credit-management/references/write-workflows.md"].decode("utf-8")
-        for instruction in ("Read-only remains the default", "explicitly confirm this exact proposal",
+        default_phrase = ("Prefer reads over changes" if tuple(map(int, manifest["version"].split("."))) >= (0, 7, 0)
+                          else "Read-only remains the default")
+        for instruction in (default_phrase, "explicitly confirm this exact proposal",
                             "expiring single-use proposal token", "parent-policy ETag",
                             "Read back", "ambiguous network outcomes"):
             require(instruction in writes, f"Write workflow is missing required guidance: {instruction}")
+    if tuple(map(int, manifest["version"].split("."))) >= (0, 7, 0):
+        tools.extend([
+            "list_usage_records", "get_usage_record", "list_funding_usage_records",
+            "get_user_usage_detail", "list_user_usage_services", "list_user_usage_sessions",
+            "list_credit_requests", "get_credit_request", "update_credit_request",
+            "batch_record_credit_request_decisions",
+        ])
+        for reference, phrases in (
+            ("usage-reports.md", ("exactly one completed UTC day", "never show an unavailable quantity as zero",
+                                  "UserData.Read.All", "Reports.Read.All", "usageDataUnavailable")),
+            ("credit-requests.md", ("strong ETag", "not atomic", "does not assign credits",
+                                    "CreditReq.ReadWrite.All")),
+        ):
+            require(f"references/{reference}" in skill, f"The skill must reference its packaged {reference} workflow.")
+            text = payloads[f"skills/copilot-credit-management/references/{reference}"].decode("utf-8")
+            for phrase in phrases:
+                require(phrase.lower() in text.lower(), f"{reference} is missing required guidance: {phrase}")
     for tool in tools:
         require(tool in skill, f"The skill must describe every tool in this release: {tool}")
 

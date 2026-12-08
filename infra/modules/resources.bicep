@@ -8,7 +8,8 @@ param operatorObjectId string
 param backendImage string
 param apiClientId string
 param connectorClientId string
-param enableCostManagementWrites bool = false
+param enableCostManagementWrites bool = true
+param enableUsageDetailReads bool = true
 @allowed(['certificate', 'managed-identity'])
 param oboAuthMode string = 'certificate'
 param signingKeyId string
@@ -129,6 +130,7 @@ module app './mcp-app.bicep' = if (!empty(backendImage)) {
     apiClientId: apiClientId
     connectorClientId: connectorClientId
     enableCostManagementWrites: enableCostManagementWrites
+    enableUsageDetailReads: enableUsageDetailReads
     oboAuthMode: oboAuthMode
     signingKeyId: signingKeyId
     certificateThumbprint: certificateThumbprint

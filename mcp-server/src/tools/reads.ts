@@ -9,12 +9,22 @@ import { safeError } from "../errors.js";
 import { PolicyUserBalanceReader } from "./policy-user-balances.js";
 import { policyQuerySchema, serviceBalanceQuerySchema } from "../graph/contracts.js";
 import { registerCostManagementReads } from "./cost-management-reads.js";
+import { registerUsageReports } from "./usage-reports.js";
 import { registerCostManagementWrites, type WriteOptions } from "./writes.js";
 
+export interface ReadServerOptions {
+  usageDetailReads?: boolean;
+  now?: () => number;
+}
+
 export function createReadServer(actor: Actor, graph: GraphClient, policyBalances: PolicyUserBalanceReader,
-  writes?: WriteOptions): McpServer {
-  const server = new McpServer({ name: "copilot-credit-management", version: "0.6.0" });
+  writes?: WriteOptions, options: ReadServerOptions = {}): McpServer {
+  const server = new McpServer({ name: "copilot-credit-management", version: "0.7.0" });
   registerCostManagementReads(server, actor, graph);
+  registerUsageReports(server, actor, graph, {
+    detailReads: options.usageDetailReads !== false,
+    ...(options.now ? { now: options.now } : {}),
+  });
   if (writes) registerCostManagementWrites(server, actor, graph, writes);
   const readAnnotations = {
     readOnlyHint: true,

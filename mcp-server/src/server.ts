@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import express, { type ErrorRequestHandler } from "express";
+import express, { type ErrorRequestHandler, type Response } from "express";
+import rateLimit, { ipKeyGenerator, type RateLimitExceededEventHandler } from "express-rate-limit";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Config } from "./config.js";
 import type { Actor, Authenticate } from "./auth/validate-token.js";
-import { safeError } from "./errors.js";
+import { safeError, ServiceError } from "./errors.js";
 import { projectNotices, renderProjectNotice } from "./project-notices.js";
 
 export interface Dependencies {
@@ -13,9 +14,28 @@ export interface Dependencies {
   log: (record: Record<string, string | number>) => void;
 }
 
+function correlation(res: Response): string {
+  if (typeof res.locals.correlationId === "string") return res.locals.correlationId;
+  const correlationId = randomUUID();
+  res.setHeader("x-correlation-id", correlationId);
+  res.setHeader("cache-control", "no-store");
+  res.locals.correlationId = correlationId;
+  return correlationId;
+}
+
+// Some proxies append the client's ephemeral port to X-Forwarded-For ("203.0.113.5:54321"). Express keeps it in
+// req.ip, which would give every new connection its own counter. Count by the address only.
+export function clientAddressKey(address: string | undefined): string {
+  const raw = (address ?? "").trim();
+  const bracketed = /^\[([0-9a-f:.]+)\](?::\d{1,5})?$/i.exec(raw);
+  const withPort = /^(\d{1,3}(?:\.\d{1,3}){3}):\d{1,5}$/.exec(raw);
+  return ipKeyGenerator(bracketed?.[1] ?? withPort?.[1] ?? raw);
+}
+
 export function createApp(config: Config, dependencies: Dependencies) {
   const app = express();
   app.disable("x-powered-by");
+  app.set("trust proxy", config.trustProxyHops);
   for (const [page, notice] of Object.entries(projectNotices)) {
     app.get(`/${page}`, (_req, res) => {
       res.setHeader("cache-control", "no-store");
@@ -44,11 +64,40 @@ export function createApp(config: Config, dependencies: Dependencies) {
     });
   });
 
-  app.use("/mcp", async (req, res, next) => {
-    const correlationId = randomUUID();
-    res.setHeader("x-correlation-id", correlationId);
-    res.setHeader("cache-control", "no-store");
-    res.locals.correlationId = correlationId;
+  const rejectRateLimited = (scope: "ip" | "actor"): RateLimitExceededEventHandler =>
+    (req, res, _next, options) => {
+      const correlationId = correlation(res);
+      const resetTime = (req as unknown as { rateLimit?: { resetTime?: Date } }).rateLimit?.resetTime;
+      const retryAfterSeconds = Math.max(1, Math.ceil(((resetTime?.getTime() ?? Date.now() + options.windowMs) - Date.now()) / 1000));
+      res.setHeader("retry-after", String(retryAfterSeconds));
+      dependencies.log({ event: "rate_limited", scope, status: 429, correlationId });
+      res.status(429).json({
+        error: new ServiceError("rate_limited", "Too many requests. Wait for Retry-After before retrying.", 429, retryAfterSeconds).toJSON(),
+        correlationId,
+      });
+    };
+  const ipLimiter = rateLimit({
+    windowMs: 60_000,
+    limit: config.rateLimitIpPerMinute,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    keyGenerator: (req) => clientAddressKey(req.ip),
+    handler: rejectRateLimited("ip"),
+  });
+  const actorLimiter = rateLimit({
+    windowMs: 60_000,
+    limit: config.rateLimitActorPerMinute,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    keyGenerator: (_req, res) => {
+      const actor: Actor = res.locals.actor;
+      return `${actor.tenantId}:${actor.objectId}`.toLowerCase();
+    },
+    handler: rejectRateLimited("actor"),
+  });
+  // The per-IP limiter runs before authentication; the per-actor limiter runs after it.
+  app.use("/mcp", ipLimiter, async (req, res, next) => {
+    const correlationId = correlation(res);
     const origin = req.headers.origin;
     if (origin && origin !== new URL(config.publicUrl).origin) {
       res.status(403).json({ error: "origin_not_allowed", correlationId });
@@ -65,7 +114,8 @@ export function createApp(config: Config, dependencies: Dependencies) {
       dependencies.log({ event: "authentication_rejected", code: failure.code, status: failure.status, correlationId });
       res.status(failure.status).json({ error: failure.toJSON(), correlationId });
     }
-  });
+  }, actorLimiter);
+
   app.post("/mcp", express.json({ limit: "64kb" }), async (req, res) => {
     const actor: Actor = res.locals.actor;
     const server = dependencies.createServer(actor);

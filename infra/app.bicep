@@ -7,8 +7,10 @@ param identityName string
 param backendImage string
 param apiClientId string
 param connectorClientId string
-@description('Explicitly expose confirmed write tools; delegated Graph write consent is still required.')
-param enableCostManagementWrites bool = false
+@description('Feature-demo default: expose confirmed write tools. Set false for read-only operation; delegated Graph write consent is still required.')
+param enableCostManagementWrites bool = true
+@description('Feature-demo default: expose per-user usage detail and session reads (personal activity data). Set false to hide them.')
+param enableUsageDetailReads bool = true
 param location string = resourceGroup().location
 @allowed(['certificate', 'managed-identity'])
 param oboAuthMode string = 'managed-identity'
@@ -42,6 +44,7 @@ module app './modules/mcp-app.bicep' = {
     apiClientId: apiClientId
     connectorClientId: connectorClientId
     enableCostManagementWrites: enableCostManagementWrites
+    enableUsageDetailReads: enableUsageDetailReads
     oboAuthMode: oboAuthMode
     signingKeyId: signingKeyId
     certificateThumbprint: certificateThumbprint

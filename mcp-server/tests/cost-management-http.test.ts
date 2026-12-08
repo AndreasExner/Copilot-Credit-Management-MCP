@@ -20,6 +20,7 @@ const policyBody = {
   serviceSettings: [{ serviceId: "workIQ", state: "enabled" }],
 };
 const existing = { policyId: "returned-policy", etag: 'W/"1"' };
+const creditRequestId = "9c424e3a-a83d-47ef-88ec-9192ec89f084";
 const writeArguments: Record<WriteOperation, Record<string, unknown>> = {
   create_spending_policy: { body: policyBody },
   update_spending_policy: { ...existing, body: { displayName: "New monthly limit" } },
@@ -32,6 +33,8 @@ const writeArguments: Record<WriteOperation, Record<string, unknown>> = {
   delete_policy_alert_settings: existing,
   add_policy_alert_recipient: { ...existing, userId: actor.objectId },
   remove_policy_alert_recipient: { ...existing, userId: actor.objectId },
+  update_credit_request: { requestId: creditRequestId, etag: '"7f94e342"', state: "approved" },
+  batch_record_credit_request_decisions: { requests: [{ requestId: creditRequestId, etag: '"7f94e342"', state: "rejected" }] },
 };
 const reads = [
   ["get_spending_policy", { policyId: existing.policyId, select: ["id", "displayName"] }, "/spendingPolicies/returned-policy", "Policy"],
@@ -50,6 +53,7 @@ function text(result: Record<string, unknown>) {
 
 describe("cost-management MCP HTTP operation coverage", () => {
   let enabled = false;
+  let detail = true;
   const partial = {
     isConsumptionAllowed: false, accessDecisionReason: "unevaluated",
     unevaluatedServices: ["workIQ"], dataStatus: { lastModifiedDateTime: "2026-10-21T00:00:00Z" },
@@ -62,7 +66,8 @@ describe("cost-management MCP HTTP operation coverage", () => {
   const otherActor = { ...actor, objectId: "ab26bfc5-2c56-4553-bd75-aa9946340b14" };
   const app = createApp(config, {
     authenticate: async (header) => header?.endsWith("other") ? otherActor : actor,
-    createServer: (caller) => createReadServer(caller, graph, policyBalances, { enabled, confirmations }),
+    createServer: (caller) => createReadServer(caller, graph, policyBalances, { enabled, confirmations },
+      { usageDetailReads: detail }),
     log: vi.fn(),
   });
   const http = app.listen(0, "127.0.0.1");
@@ -73,6 +78,7 @@ describe("cost-management MCP HTTP operation coverage", () => {
   });
   beforeEach(() => {
     enabled = false;
+    detail = true;
     fetcher.mockReset().mockImplementation(async (_uri, options) =>
       options?.method === "GET" ? Response.json(partial, { headers: { etag: 'W/"1"' } })
         : new Response(null, { status: 204, headers: { etag: 'W/"2"' } }));
@@ -93,10 +99,10 @@ describe("cost-management MCP HTTP operation coverage", () => {
       await client.close();
     }
   }
-  it("exposes 14 reads by default and cannot dispatch disabled writes by name", async () => {
+  it("exposes 22 reads by default and cannot dispatch disabled writes by name", async () => {
     await withClient(async (client) => {
       const tools = (await client.listTools()).tools;
-      expect(tools).toHaveLength(14);
+      expect(tools).toHaveLength(22);
       expect(tools.every((tool) => tool.annotations?.readOnlyHint)).toBe(true);
       expect(tools.some((tool) => tool.name === "prepare_cost_management_write")).toBe(false);
       const result = await client.callTool({
@@ -106,14 +112,32 @@ describe("cost-management MCP HTTP operation coverage", () => {
       expect(fetcher).not.toHaveBeenCalled();
     });
   });
-  it("exposes all 11 explicit mutation tools plus preparation only after opt-in", async () => {
+  it("exposes 19 reads without usage-detail tools and cannot dispatch them by name", async () => {
+    detail = false;
+    await withClient(async (client) => {
+      const tools = (await client.listTools()).tools;
+      expect(tools).toHaveLength(19);
+      for (const name of ["get_user_usage_detail", "list_user_usage_services", "list_user_usage_sessions"]) {
+        expect(tools.some((tool) => tool.name === name)).toBe(false);
+        const result = await client.callTool({ name, arguments: {
+          startDateTime: "2026-07-01T00:00:00Z", endDateTime: "2026-07-02T00:00:00Z",
+        } });
+        expect(result.isError).toBe(true);
+      }
+      expect(tools.some((tool) => tool.name === "list_usage_records")).toBe(true);
+      expect(fetcher).not.toHaveBeenCalled();
+    });
+  });
+  it("exposes all 13 explicit mutation tools plus preparation only after opt-in (36 tools)", async () => {
     enabled = true;
     await withClient(async (client) => {
       const tools = (await client.listTools()).tools;
-      expect(tools).toHaveLength(26);
+      expect(tools).toHaveLength(36);
+      expect(tools.filter((tool) => tool.annotations?.readOnlyHint)).toHaveLength(23);
       for (const name of Object.keys(writeSchemas)) {
         expect(tools.find((tool) => tool.name === name)?.annotations?.readOnlyHint).toBe(false);
       }
+      expect(Object.keys(writeSchemas)).toHaveLength(13);
       expect(tools.find((tool) => tool.name === "delete_spending_policy")?.annotations?.destructiveHint).toBe(true);
       expect(tools.find((tool) => tool.name === "prepare_cost_management_write")?.annotations?.readOnlyHint).toBe(true);
     });
@@ -238,6 +262,24 @@ describe("cost-management MCP HTTP operation coverage", () => {
       expect(fetcher).not.toHaveBeenCalled();
       expect((await client.callTool({ name: "delete_spending_policy", arguments: args })).isError).toBe(true);
       expect(token).toHaveBeenCalledTimes(1);
+    });
+  });
+  it("warns in the preview when billing instrument and billing methods do not fit together", async () => {
+    enabled = true;
+    const instrument = { billingSubscriptionId: "11111111-2222-3333-4444-555555555555", billingResourceGroup: "Finance", billingRegion: "UnitedStates" };
+    await withClient(async (client) => {
+      const prepare = async (body: Record<string, unknown>) => text(await client.callTool({
+        name: "prepare_cost_management_write", arguments: { operation: "create_spending_policy", parameters: { body } },
+      }));
+      expect((await prepare({ ...policyBody, billingMethods: "prepaidCredits", billingInstrument: instrument })).warnings)
+        .toEqual(expect.arrayContaining([expect.stringContaining("only when billingMethods includes payAsYouGo")]));
+      expect((await prepare({ ...policyBody, billingMethods: "payAsYouGo" })).warnings)
+        .toEqual(expect.arrayContaining([expect.stringContaining("without billingInstrument")]));
+      expect((await prepare({ ...policyBody, billingMethods: "payAsYouGo", billingInstrument: instrument,
+        assignedGroups: [{ "@odata.id": `https://graph.microsoft.com/beta/groups/${actor.objectId}` }] })).warnings)
+        .toEqual(expect.arrayContaining([expect.stringContaining("Assignment.ReadWrite.All")]));
+      expect(await prepare(policyBody)).not.toHaveProperty("warnings");
+      expect(fetcher).not.toHaveBeenCalled();
     });
   });
   it("never silently strips unsupported audit/status fields during preparation", async () => {

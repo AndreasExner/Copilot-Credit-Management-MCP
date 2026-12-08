@@ -74,6 +74,10 @@ $files = @(
 if ([version]$manifest.version -ge [version]'0.6.0') {
     $files += 'skills\copilot-credit-management\references\write-workflows.md'
 }
+if ([version]$manifest.version -ge [version]'0.7.0') {
+    $files += 'skills\copilot-credit-management\references\usage-reports.md'
+    $files += 'skills\copilot-credit-management\references\credit-requests.md'
+}
 $build = if ($OutputDirectory) { $OutputDirectory } else { Join-Path $root 'cowork-plugin\build' }
 New-Item -ItemType Directory -Path $build -Force | Out-Null
 $suffix = if ($Template) { '-template' } else { '' }

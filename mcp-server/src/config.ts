@@ -15,7 +15,11 @@ const environmentSchema = z.object({
   GRAPH_TIMEOUT_MS: z.coerce.number().int().min(100).max(25000).default(18000),
   GRAPH_MIN_INTERVAL_MS: z.coerce.number().int().min(0).max(10000).default(1000),
   GRAPH_MAX_QUEUE: z.coerce.number().int().min(1).max(100).default(10),
-  ENABLE_COST_MANAGEMENT_WRITES: z.enum(["true", "false"]).default("false"),
+  ENABLE_COST_MANAGEMENT_WRITES: z.enum(["true", "false"]).default("true"),
+  ENABLE_USAGE_DETAIL_READS: z.enum(["true", "false"]).default("true"),
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(1),
+  MCP_RATE_LIMIT_IP_PER_MINUTE: z.coerce.number().int().min(1).max(100000).default(120),
+  MCP_RATE_LIMIT_ACTOR_PER_MINUTE: z.coerce.number().int().min(1).max(100000).default(120),
 }).and(z.discriminatedUnion("OBO_AUTH_MODE", [
   z.object({
     OBO_AUTH_MODE: z.literal("certificate"),
@@ -46,6 +50,10 @@ interface CommonConfig {
   graphMinIntervalMs: number;
   graphMaxQueue: number;
   enableCostManagementWrites?: boolean;
+  enableUsageDetailReads?: boolean;
+  trustProxyHops: number;
+  rateLimitIpPerMinute: number;
+  rateLimitActorPerMinute: number;
 }
 
 export type Config = CommonConfig & (
@@ -97,5 +105,9 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
     graphMinIntervalMs: values.GRAPH_MIN_INTERVAL_MS,
     graphMaxQueue: values.GRAPH_MAX_QUEUE,
     enableCostManagementWrites: values.ENABLE_COST_MANAGEMENT_WRITES === "true",
+    enableUsageDetailReads: values.ENABLE_USAGE_DETAIL_READS === "true",
+    trustProxyHops: values.TRUST_PROXY_HOPS,
+    rateLimitIpPerMinute: values.MCP_RATE_LIMIT_IP_PER_MINUTE,
+    rateLimitActorPerMinute: values.MCP_RATE_LIMIT_ACTOR_PER_MINUTE,
   };
 }

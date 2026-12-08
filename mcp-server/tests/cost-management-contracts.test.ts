@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { GraphClient, graphBaseUrl, policyAssignedGroupsPageUrl, policyPageUrl, userServiceBalancePageUrl } from "../src/graph/client.js";
 import {
   alertUpdateSchema, policyCreateSchema, policyQuerySchema, policyUpdateSchema, quantitySchema,
-  serviceBalanceQuerySchema, writeSchemas, type WriteOperation, type WriteParameters,
+  selectQuerySchema, serviceBalanceQuerySchema, writeSchemas, type WriteOperation, type WriteParameters,
 } from "../src/graph/contracts.js";
 import { loadConfig } from "../src/config.js";
 import { WriteConfirmations } from "../src/tools/writes.js";
@@ -158,6 +158,64 @@ describe("strict write value contracts", () => {
   });
 });
 
+describe("billing instrument and inline assigned groups", () => {
+  const instrument = { billingSubscriptionId: "11111111-2222-3333-4444-555555555555", billingResourceGroup: "Finance", billingRegion: "UnitedStates" };
+  const groupRef = (id = actor.objectId) => ({ "@odata.id": `https://graph.microsoft.com/beta/groups/${id}` });
+  const payg = { billingMethods: "payAsYouGo", billingInstrument: instrument };
+  const policyScope = "https://graph.microsoft.com/CopilotCostManagement-Policy.ReadWrite.All";
+  const assignmentScope = "https://graph.microsoft.com/CopilotCostManagement-Assignment.ReadWrite.All";
+
+  it("accepts a complete billingInstrument on create and update and forwards it verbatim", async () => {
+    expect(policyCreateSchema.safeParse({ ...policyBody, ...payg }).success).toBe(true);
+    expect(policyCreateSchema.safeParse({ ...policyBody, billingMethods: "prepaidCredits,payAsYouGo", billingInstrument: instrument }).success).toBe(true);
+    expect(policyUpdateSchema.safeParse({ billingMethods: "prepaidCredits,payAsYouGo", billingInstrument: instrument }).success).toBe(true);
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json({ id: "p" }, { status: 201, headers: { etag: 'W/"1"' } }));
+    const getToken = vi.fn(async () => "token");
+    const graph = new GraphClient({ ...config, enableCostManagementWrites: true }, getToken, fetcher);
+    await graph.write(actor, "create_spending_policy", { body: policyCreateSchema.parse({ ...policyBody, ...payg }) });
+    expect(JSON.parse(String(fetcher.mock.calls[0]![1]?.body))).toMatchObject({ billingInstrument: instrument });
+    expect(getToken).toHaveBeenCalledWith(actor, [policyScope], expect.any(AbortSignal));
+  });
+  it.each([
+    { billingSubscriptionId: instrument.billingSubscriptionId },
+    {}, null,
+    { ...instrument, billingRegion: null }, { ...instrument, billingResourceGroup: "" },
+    { ...instrument, billingSubscriptionId: "not-a-guid" },
+    { ...instrument, billingResourceId: "/subscriptions/x" }, { ...instrument, provisioningStatus: "inProgress" },
+  ])("rejects partial, null or computed billingInstrument %#", (billingInstrument) => {
+    expect(policyCreateSchema.safeParse({ ...policyBody, ...payg, billingInstrument }).success).toBe(false);
+    expect(policyUpdateSchema.safeParse({ ...payg, billingInstrument }).success).toBe(false);
+  });
+  it("rejects instrument-only updates and instruments without payAsYouGo on update", () => {
+    expect(policyUpdateSchema.safeParse({ billingInstrument: instrument }).success).toBe(false);
+    expect(policyUpdateSchema.safeParse({ billingMethods: "prepaidCredits", billingInstrument: instrument }).success).toBe(false);
+    expect(policyUpdateSchema.safeParse({ displayName: "Changed monthly limit", billingInstrument: instrument }).success).toBe(false);
+  });
+  it("requests both write scopes only for a nonempty inline assignedGroups collection on selected-groups policies", async () => {
+    const group = groupRef();
+    expect(policyCreateSchema.safeParse({ ...policyBody, assignedGroups: [group] }).success).toBe(true);
+    for (const assignedGroups of [[], [group, group], [{ id: actor.objectId }], [groupRef("not-a-guid")], null]) {
+      expect(policyCreateSchema.safeParse({ ...policyBody, assignedGroups }).success).toBe(false);
+    }
+    expect(policyCreateSchema.safeParse({
+      ...policyBody, "@odata.type": "#microsoft.graph.allUsersSpendingPolicy", assignedGroups: [group],
+    }).success).toBe(false);
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json({ id: "p" }, { status: 201, headers: { etag: 'W/"1"' } }));
+    const getToken = vi.fn(async () => "token");
+    const graph = new GraphClient({ ...config, enableCostManagementWrites: true }, getToken, fetcher);
+    await graph.write(actor, "create_spending_policy", { body: policyCreateSchema.parse({ ...policyBody, assignedGroups: [group] }) });
+    expect(getToken).toHaveBeenLastCalledWith(actor, [policyScope, assignmentScope], expect.any(AbortSignal));
+    expect(JSON.parse(String(fetcher.mock.calls[0]![1]?.body)).assignedGroups).toEqual([group]);
+    await graph.write(actor, "create_spending_policy", { body: policyCreateSchema.parse(policyBody) });
+    expect(getToken).toHaveBeenLastCalledWith(actor, [policyScope], expect.any(AbortSignal));
+  });
+  it("accepts nested select paths with bounded segments", () => {
+    expect(selectQuerySchema.safeParse({ select: ["billingInstrument/provisioningStatus", "id"] }).success).toBe(true);
+    expect(selectQuerySchema.safeParse({ select: ["billingInstrument//x"] }).success).toBe(false);
+    expect(selectQuerySchema.safeParse({ select: ["a/b/c/d/e"] }).success).toBe(false);
+  });
+});
+
 describe("documented query dialects", () => {
   it.each([
     "status eq microsoft.graph.spendingPolicyStatus'enabled'",
@@ -254,10 +312,26 @@ describe("write configuration", () => {
     OBO_AUTH_MODE: "certificate", OBO_KEY_ID: config.oboAuthMode === "certificate" ? config.signingKeyId : "",
     OBO_CERTIFICATE_THUMBPRINT: "a".repeat(40),
   };
-  it("defaults read-only and requires an exact explicit boolean string", () => {
-    expect(loadConfig(environment).enableCostManagementWrites).toBe(false);
+  it("defaults to enabled (demo) and requires an exact explicit boolean string", () => {
+    expect(loadConfig(environment).enableCostManagementWrites).toBe(true);
     expect(loadConfig({ ...environment, ENABLE_COST_MANAGEMENT_WRITES: "false" }).enableCostManagementWrites).toBe(false);
     expect(loadConfig({ ...environment, ENABLE_COST_MANAGEMENT_WRITES: "true" }).enableCostManagementWrites).toBe(true);
     expect(() => loadConfig({ ...environment, ENABLE_COST_MANAGEMENT_WRITES: "1" })).toThrow();
+  });
+  it("defaults usage-detail reads, proxy hops and rate limits and validates them strictly", () => {
+    expect(loadConfig(environment)).toMatchObject({
+      enableUsageDetailReads: true, trustProxyHops: 1, rateLimitIpPerMinute: 120, rateLimitActorPerMinute: 120,
+    });
+    expect(loadConfig({ ...environment, ENABLE_USAGE_DETAIL_READS: "false" }).enableUsageDetailReads).toBe(false);
+    expect(loadConfig({
+      ...environment, TRUST_PROXY_HOPS: "2", MCP_RATE_LIMIT_IP_PER_MINUTE: "30", MCP_RATE_LIMIT_ACTOR_PER_MINUTE: "60",
+    })).toMatchObject({ trustProxyHops: 2, rateLimitIpPerMinute: 30, rateLimitActorPerMinute: 60 });
+    for (const invalid of [
+      { ENABLE_USAGE_DETAIL_READS: "1" }, { TRUST_PROXY_HOPS: "-1" }, { TRUST_PROXY_HOPS: "1.5" },
+      { MCP_RATE_LIMIT_IP_PER_MINUTE: "0" }, { MCP_RATE_LIMIT_ACTOR_PER_MINUTE: "abc" },
+      { MCP_RATE_LIMIT_IP_PER_MINUTE: "100001" },
+    ]) {
+      expect(() => loadConfig({ ...environment, ...invalid })).toThrow();
+    }
   });
 });

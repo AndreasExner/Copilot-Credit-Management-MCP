@@ -1,7 +1,7 @@
 {
   "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.29/MicrosoftTeams.schema.json",
   "manifestVersion": "1.29",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "id": "${PLUGIN_APP_ID}",
   "developer": {
     "name": "Copilot Credit Management",
@@ -14,8 +14,8 @@
     "full": "Copilot Credit Management for Cowork"
   },
   "description": {
-    "short": "Read Copilot credits and policies; optionally manage confirmed changes.",
-    "full": "Experimental Copilot cost-management skill and OAuth-protected MCP connector using delegated Microsoft Graph. Supports the 22 documented API operations: tenant and user balances, policies, service settings, group assignments, alerts and recipient references. Reads also include basic profiles and bounded resumable policy user tables. Writes are disabled by default and require separate server enablement, appropriate delegated write consent and explicit confirmation of a caller-bound, expiring single-use change proposal. Parent-policy ETags protect concurrent changes. No purchases, invoices, currency pricing or directory membership changes. The API remains beta and is not supported for production. Requires a matching backend and authorized consent; importing the plugin alone does not prove live Graph access or enable writes."
+    "short": "Copilot credits, policies, usage and credit requests with confirmed changes.",
+    "full": "Feature-demo Copilot cost-management skill and OAuth-protected MCP connector using delegated Microsoft Graph. Covers the 36 documented API operations: tenant and user balances, spending policies, service settings, group assignments, alerts, recipients, usage reports and credit requests. Reads also include basic profiles and bounded resumable policy user tables. Changes to policies, references and credit request decisions require appropriate delegated consent and explicit confirmation of a caller-bound, expiring single-use proposal; ETags protect concurrent changes. Usage detail and credit requests expose personal data. The demo backend enables all functions by default; operators can switch writes or usage detail off. No purchases, invoices, currency pricing or directory membership changes. The API is beta and not supported for production. Requires a matching backend and authorized consent;     importing the plugin alone does not prove live Graph access."
   },
   "icons": {
     "color": "color.png",
@@ -34,7 +34,7 @@
     {
       "id": "copilot-credit-management",
       "displayName": "Copilot Credit Management",
-      "description": "Read credits, policies, settings and diagnostics as the caller. Optional writes require server enablement, delegated consent and explicit confirmation of a prepared change. Follow aggregate continuations sequentially; preserve partial/error states. Experimental beta, not for production.",
+      "description": "Read credits, policies, settings, usage reports and credit requests as the caller. Changes need delegated consent and explicit confirmation of a prepared proposal. Follow aggregate continuations sequentially; preserve partial/error states. Feature demo, experimental beta, not for production.",
       "toolSource": {
         "remoteMcpServer": {
           "mcpServerUrl": "${MCP_PUBLIC_URL}",
